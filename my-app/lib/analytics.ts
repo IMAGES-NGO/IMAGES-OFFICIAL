@@ -1,3 +1,4 @@
+import { effectiveStatus } from "@/lib/event-status";
 import { db } from "@/lib/db";
 import { RESIDENCE_LABELS } from "@/lib/validations/profile";
 
@@ -89,7 +90,7 @@ export async function getAnalytics() {
   const eventRows = events.map((e) => ({
     Event: e.title,
     Type: e.eventType,
-    Status: e.status,
+    Status: effectiveStatus(e),
     Date: day(e.eventDate),
     Month: month(e.eventDate),
     Participants: e.participantIds.length,
@@ -123,7 +124,7 @@ export async function getAnalytics() {
       admins: approved.filter((u) => u.role === "ADMIN").length,
       pendingApprovals: users.filter((u) => u.status === "PENDING").length,
       totalEvents: events.length,
-      upcomingEvents: events.filter((e) => e.status === "UPCOMING").length,
+      upcomingEvents: events.filter((e) => effectiveStatus(e) === "UPCOMING").length,
       pointsAwarded,
       avgPointsPerMember: approved.length ? Math.round(approved.reduce((s, u) => s + u.points, 0) / approved.length) : 0,
       profileCompletion: approved.length ? Math.round((completeProfiles / approved.length) * 100) : 0,

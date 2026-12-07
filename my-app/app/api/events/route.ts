@@ -2,49 +2,81 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
+import type { Prisma } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
 
 import { devEventsStore } from "@/lib/events-store";
 import { devFallbacksEnabled } from "@/lib/dev-fallback";
+import { eventForViewer } from "@/lib/event-privacy";
+import { eventInputSchema, eventInputError } from "@/lib/validations/event";
+import { effectiveStatus } from "@/lib/event-status";
+
+/** Most events a visitor or member gets in one request. Admin screens still load all. */
+const MAX_PAGE_SIZE = 100;
+
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
   const type = searchParams.get("type");
   const status = searchParams.get("status");
   const search = searchParams.get("search")?.toLowerCase();
+  const withImages = searchParams.get("withImages") === "1";
+  const from = DAY.test(searchParams.get("from") ?? "") ? new Date(searchParams.get("from")!) : null;
+  const to = DAY.test(searchParams.get("to") ?? "") ? new Date(`${searchParams.get("to")}T23:59:59.999Z`) : null;
+  const viewer = (await getServerSession(authOptions))?.user;
+
+  const requested = Math.floor(Number(searchParams.get("limit"))) || 0;
+  const limit =
+    requested > 0
+      ? Math.min(requested, MAX_PAGE_SIZE)
+      : viewer?.role === "ADMIN" ? undefined : MAX_PAGE_SIZE;
+  const page = Math.max(1, Math.floor(Number(searchParams.get("page"))) || 1);
+  const start = limit ? (page - 1) * limit : 0;
+  const wantedStatus = status && status !== "ALL" ? status.toUpperCase() : null;
 
   try {
     if (!process.env.DATABASE_URL || !process.env.DATABASE_URL.trim()) {
       throw new Error("DATABASE_URL is not configured.");
     }
 
-    const whereClause: {
-      eventType?: string;
-      status?: string;
-      OR?: Array<{ title?: { contains: string; mode: "insensitive" }; description?: { contains: string; mode: "insensitive" }; location?: { contains: string; mode: "insensitive" } }>;
-    } = {};
-
-    if (type && type !== "ALL") {
-      whereClause.eventType = type.toUpperCase();
-    }
-
-    if (status && status !== "ALL") {
-      whereClause.status = status.toUpperCase();
-    }
-
+    const filters: Prisma.EventWhereInput[] = [];
+    if (type && type !== "ALL") filters.push({ eventType: type.toUpperCase() });
+    if (from) filters.push({ eventDate: { gte: from } });
+    if (to) filters.push({ eventDate: { lte: to } });
+    if (withImages) filters.push({ OR: [{ coverImage: { not: null } }, { images: { isEmpty: false } }] });
     if (search) {
-      whereClause.OR = [
-        { title: { contains: search, mode: "insensitive" } },
-        { description: { contains: search, mode: "insensitive" } },
-        { location: { contains: search, mode: "insensitive" } },
-      ];
+      filters.push({
+        OR: [
+          { title: { contains: search, mode: "insensitive" } },
+          { description: { contains: search, mode: "insensitive" } },
+          { location: { contains: search, mode: "insensitive" } },
+        ],
+      });
     }
+    const where: Prisma.EventWhereInput = { AND: filters };
+    const orderBy: Prisma.EventOrderByWithRelationInput[] = [{ eventDate: "desc" }, { id: "asc" }];
 
-    const events = await db.event.findMany({
-      where: whereClause,
-      orderBy: { eventDate: "desc" },
-    });
+    let events;
+    let total: number;
+    if (wantedStatus) {
+      // Status depends on today's date, so it is filtered here before cutting the page.
+      const all = (await db.event.findMany({ where, orderBy })).filter(
+        (e) => effectiveStatus(e) === wantedStatus
+      );
+      total = all.length;
+      events = all.slice(start, limit ? start + limit : undefined);
+    } else {
+      [events, total] = await Promise.all([
+        db.event.findMany({ where, orderBy, skip: start, take: limit }),
+        db.event.count({ where }),
+      ]);
+    }
+    const [totalAll, upcoming] = await Promise.all([
+      db.event.count(),
+      db.event.count({ where: { eventDate: { gt: new Date() } } }),
+    ]);
 
     const allParticipantIds = Array.from(
       new Set(events.flatMap((e) => [
@@ -71,6 +103,7 @@ export async function GET(request: NextRequest) {
 
     const enrichedEvents = events.map((event) => ({
       ...event,
+      status: effectiveStatus(event),
       participants: (event.participantIds || []).map(
         (id) => usersMap.get(id) || { id, username: "Member" }
       ),
@@ -80,7 +113,14 @@ export async function GET(request: NextRequest) {
       isFromDatabase: true,
     }));
 
-    return NextResponse.json({ events: enrichedEvents, databaseConnected: true });
+    return NextResponse.json({
+      events: enrichedEvents.map((e) => eventForViewer(e, viewer)),
+      total,
+      totalAll,
+      upcoming,
+      hasMore: start + events.length < total,
+      databaseConnected: true,
+    });
   } catch (dbErr) {
     console.warn("Database events query failed:", dbErr);
 
@@ -88,36 +128,37 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: "Failed to load events. Please try again." }, { status: 500 });
     }
 
-    let filtered = [...devEventsStore];
-
-    if (type && type !== "ALL") {
-      filtered = filtered.filter(
-        (e) => e.eventType.toUpperCase() === type.toUpperCase()
+    const filtered = devEventsStore.filter((e) => {
+      const date = new Date(e.eventDate);
+      return (
+        (!type || type === "ALL" || e.eventType.toUpperCase() === type.toUpperCase()) &&
+        (!wantedStatus || effectiveStatus(e) === wantedStatus) &&
+        (!from || date >= from) &&
+        (!to || date <= to) &&
+        (!withImages || Boolean(e.coverImage) || e.images.length > 0) &&
+        (!search ||
+          [e.title, e.description, e.location].some((v) => v.toLowerCase().includes(search)))
       );
-    }
-
-    if (status && status !== "ALL") {
-      filtered = filtered.filter(
-        (e) => e.status.toUpperCase() === status.toUpperCase()
-      );
-    }
-
-    if (search) {
-      filtered = filtered.filter(
-        (e) =>
-          e.title.toLowerCase().includes(search) ||
-          e.description.toLowerCase().includes(search) ||
-          e.location.toLowerCase().includes(search)
-      );
-    }
+    });
+    const pageItems = filtered.slice(start, limit ? start + limit : undefined);
 
     return NextResponse.json({
-      events: filtered.map((e) => ({
-        ...e,
-        participants: (e.participants || []).map((p) => ({ id: p.id, username: p.username })),
-        requestedParticipants: (e.requestedParticipants || []).map((p: any) => ({ id: p.id, username: p.username })),
-        isFromDatabase: false,
-      })),
+      events: pageItems.map((e) =>
+        eventForViewer(
+          {
+            ...e,
+            status: effectiveStatus(e),
+            participants: (e.participants || []).map((p) => ({ id: p.id, username: p.username })),
+            requestedParticipants: (e.requestedParticipants || []).map((p) => ({ id: p.id, username: p.username })),
+            isFromDatabase: false,
+          },
+          viewer
+        )
+      ),
+      total: filtered.length,
+      totalAll: devEventsStore.length,
+      upcoming: devEventsStore.filter((e) => new Date(e.eventDate) > new Date()).length,
+      hasMore: start + pageItems.length < filtered.length,
       databaseConnected: false,
     });
   }
@@ -140,7 +181,10 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
+    const input = eventInputSchema.safeParse(await request.json().catch(() => null));
+    if (!input.success) {
+      return NextResponse.json({ error: eventInputError(input.error) }, { status: 400 });
+    }
     const {
       title,
       description,
@@ -152,7 +196,7 @@ export async function POST(request: NextRequest) {
       startTime,
       endTime,
       status = "UPCOMING",
-    } = body;
+    } = input.data;
 
     // Validate required fields according to Issue #6
     if (!title || typeof title !== "string" || !title.trim()) {
@@ -225,8 +269,8 @@ export async function POST(request: NextRequest) {
         },
       });
 
-      let participants: Array<{ id: string; username: string }> = [];
-      let requestedParticipants: Array<{ id: string; username: string }> = [];
+      const participants: Array<{ id: string; username: string }> = [];
+      const requestedParticipants: Array<{ id: string; username: string }> = [];
 
       return NextResponse.json(
         {

@@ -22,11 +22,21 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const body = await request.json();
-    const { name, points } = body;
+    const body = await request.json().catch(() => ({}));
+    const name = typeof body.name === "string" ? body.name.trim() : "";
+    const { points } = body;
 
-    if (!name || typeof points !== "number") {
-      return NextResponse.json({ error: "Invalid data" }, { status: 400 });
+    if (!name || name.length > 50 || typeof points !== "number" || !Number.isInteger(points) || points < 0) {
+      return NextResponse.json(
+        { error: "Enter a name of up to 50 characters and a whole number of points, 0 or more." },
+        { status: 400 }
+      );
+    }
+
+    // Events store the type in capitals, so "Gbm" and "GBM" would be the same type.
+    const clash = await db.eventType.findFirst({ where: { name: { equals: name, mode: "insensitive" } } });
+    if (clash) {
+      return NextResponse.json({ error: "An event type with that name already exists." }, { status: 409 });
     }
 
     const eventType = await db.eventType.create({

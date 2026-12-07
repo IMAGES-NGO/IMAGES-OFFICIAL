@@ -46,6 +46,8 @@ export default function LeaderboardPage() {
   const hasActiveLeaderboard = rankedMembers.length >= 3;
   const top3 = rankedMembers.slice(0, 3);
   const rest = rankedMembers;
+  // Equal points share a rank: 1, 2, 2, 4.
+  const rankOf = (user: UserRank) => 1 + rankedMembers.filter((u) => u.points > user.points).length;
 
   return (
     <div className="min-h-screen bg-zinc-50 text-zinc-900 py-16 px-4 sm:px-6 lg:px-8 font-sans selection:bg-sky-500/30">
@@ -120,7 +122,7 @@ export default function LeaderboardPage() {
                 </div>
                 <div className="w-full bg-gradient-to-t from-zinc-300 via-zinc-200 to-zinc-100 h-32 sm:h-40 rounded-t-2xl shadow-xl shadow-zinc-200/50 border border-zinc-300/50 flex items-start justify-center pt-4 relative overflow-hidden">
                   <div className="absolute inset-0 bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                  <span className="text-4xl sm:text-5xl font-black text-zinc-400 shadow-sm drop-shadow-sm">2</span>
+                  <span className="text-4xl sm:text-5xl font-black text-zinc-400 shadow-sm drop-shadow-sm">{rankOf(top3[1])}</span>
                 </div>
               </div>
 
@@ -135,7 +137,7 @@ export default function LeaderboardPage() {
                 </div>
                 <div className="w-full bg-gradient-to-t from-amber-400 via-amber-300 to-amber-100 h-44 sm:h-56 rounded-t-2xl shadow-2xl shadow-amber-200/60 border border-amber-300/60 flex items-start justify-center pt-4 sm:pt-6 relative overflow-hidden">
                   <div className="absolute inset-0 bg-white/50 w-[200%] h-full transform -skew-x-12 translate-x-full group-hover:translate-x-[-100%] transition-transform duration-1000"></div>
-                  <span className="text-6xl sm:text-7xl font-black text-amber-500 drop-shadow-md">1</span>
+                  <span className="text-6xl sm:text-7xl font-black text-amber-500 drop-shadow-md">{rankOf(top3[0])}</span>
                 </div>
               </div>
 
@@ -150,7 +152,7 @@ export default function LeaderboardPage() {
                 </div>
                 <div className="w-full bg-gradient-to-t from-orange-300 via-orange-200 to-orange-100 h-24 sm:h-32 rounded-t-2xl shadow-xl shadow-orange-200/50 border border-orange-300/50 flex items-start justify-center pt-3 relative overflow-hidden">
                   <div className="absolute inset-0 bg-white/40 opacity-0 group-hover:opacity-100 transition-opacity duration-300"></div>
-                  <span className="text-4xl sm:text-5xl font-black text-orange-400 drop-shadow-sm">3</span>
+                  <span className="text-4xl sm:text-5xl font-black text-orange-400 drop-shadow-sm">{rankOf(top3[2])}</span>
                 </div>
               </div>
             </div>
@@ -169,19 +171,19 @@ export default function LeaderboardPage() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-100">
-                      {rest.map((user, index) => (
+                      {rest.map((user) => (
                         <tr 
                           key={user.id} 
                           className="hover:bg-zinc-50 transition-colors duration-200 group/row"
                         >
                           <td className="py-4 px-6 sm:px-8 text-center">
                             <span className={`inline-flex items-center justify-center w-8 h-8 sm:w-10 sm:h-10 rounded-full font-bold text-sm sm:text-base transition-transform group-hover/row:scale-110
-                              ${index === 0 ? 'bg-amber-100 text-amber-600' : 
-                                index === 1 ? 'bg-zinc-100 text-zinc-600' : 
-                                index === 2 ? 'bg-orange-100 text-orange-600' : 
+                              ${rankOf(user) === 1 ? 'bg-amber-100 text-amber-600' : 
+                                rankOf(user) === 2 ? 'bg-zinc-100 text-zinc-600' : 
+                                rankOf(user) === 3 ? 'bg-orange-100 text-orange-600' : 
                                 'bg-zinc-50 text-zinc-400'}
                             `}>
-                              {index + 1}
+                              {rankOf(user)}
                             </span>
                           </td>
                           <td className="py-4 px-6 sm:px-8 font-bold text-zinc-800 text-sm sm:text-base">

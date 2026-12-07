@@ -5,6 +5,10 @@ import { db } from "@/lib/db";
 import { Prisma } from "@prisma/client";
 import { devEventsStore } from "@/lib/events-store";
 import { devFallbacksEnabled } from "@/lib/dev-fallback";
+import { eventForViewer } from "@/lib/event-privacy";
+import { eventInputSchema, eventInputError } from "@/lib/validations/event";
+import { effectiveStatus, isFutureDay } from "@/lib/event-status";
+import { reverseEventPoints } from "@/lib/points";
 
 export const dynamic = "force-dynamic";
 
@@ -15,6 +19,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   const { id } = await params;
+  const viewer = (await getServerSession(authOptions))?.user;
 
   if (UUID_REGEX.test(id) && process.env.DATABASE_URL?.trim()) {
     try {
@@ -49,7 +54,10 @@ export async function GET(
         }
 
         return NextResponse.json({
-          event: { ...event, participants, requestedParticipants, isFromDatabase: true },
+          event: eventForViewer(
+            { ...event, status: effectiveStatus(event), participants, requestedParticipants, isFromDatabase: true },
+            viewer
+          ),
         });
       }
     } catch (error) {
@@ -68,7 +76,7 @@ export async function GET(
   const devEvent = devEventsStore.find((e) => e.id === id);
   if (devEvent) {
     return NextResponse.json({
-      event: { ...devEvent, isFromDatabase: false },
+      event: eventForViewer({ ...devEvent, status: effectiveStatus(devEvent), isFromDatabase: false }, viewer),
     });
   }
 
@@ -97,7 +105,10 @@ export async function PUT(
   const { id } = await params;
 
   try {
-    const body = await request.json();
+    const input = eventInputSchema.safeParse(await request.json().catch(() => null));
+    if (!input.success) {
+      return NextResponse.json({ error: eventInputError(input.error) }, { status: 400 });
+    }
     const {
       title,
       description,
@@ -112,7 +123,7 @@ export async function PUT(
       endTime,
       status,
       attendanceMarked,
-    } = body;
+    } = input.data;
 
     const dataToUpdate: Record<string, unknown> = {};
 
@@ -146,17 +157,16 @@ export async function PUT(
     // ledger while the user total only goes up once.
     let nextParticipantIds: string[] | undefined;
     if (participantIds !== undefined) {
-      if (!Array.isArray(participantIds) || participantIds.some((pid) => typeof pid !== "string")) {
-        return NextResponse.json({ error: "participantIds must be an array of user ids." }, { status: 400 });
-      }
-      nextParticipantIds = Array.from(new Set(participantIds as string[])).filter((pid) => UUID_REGEX.test(pid));
+      nextParticipantIds = Array.from(new Set(participantIds)).filter((pid) => UUID_REGEX.test(pid));
       dataToUpdate.participantIds = nextParticipantIds;
     }
-    if (requestedParticipantIds !== undefined) dataToUpdate.requestedParticipantIds = requestedParticipantIds;
+    if (requestedParticipantIds !== undefined) {
+      dataToUpdate.requestedParticipantIds = Array.from(new Set(requestedParticipantIds)).filter((pid) => UUID_REGEX.test(pid));
+    }
     if (location !== undefined) dataToUpdate.location = location.trim();
     if (startTime !== undefined) dataToUpdate.startTime = startTime ? startTime.trim() : null;
     if (endTime !== undefined) dataToUpdate.endTime = endTime ? endTime.trim() : null;
-    if (status !== undefined) dataToUpdate.status = status.trim().toUpperCase();
+    if (status !== undefined) dataToUpdate.status = status;
     if (attendanceMarked !== undefined) dataToUpdate.attendanceMarked = attendanceMarked;
 
     if (eventDate !== undefined) {
@@ -174,18 +184,55 @@ export async function PUT(
           return NextResponse.json({ error: "Event not found in DB." }, { status: 404 });
         }
 
+        // An event moved to a later day has not happened yet.
+        const nextDate = dataToUpdate.eventDate as Date | undefined;
+        if (
+          nextDate &&
+          nextDate.getTime() !== existingEvent.eventDate.getTime() &&
+          isFutureDay(nextDate) &&
+          (dataToUpdate.status === "COMPLETED" || dataToUpdate.status === "ONGOING")
+        ) {
+          dataToUpdate.status = "UPCOMING";
+        }
+
         // Event update and point changes commit together, so a failure can't leave
         // participants and point totals out of sync.
         const updatedEvent = await db.$transaction(async (tx) => {
+          // Lock the row, then read it: a second save waits here and sees the first
+          // one's participants, so nobody is awarded points twice.
+          await tx.$queryRaw`SELECT id FROM events WHERE id = ${id}::uuid FOR UPDATE`;
+          const current = await tx.event.findUnique({
+            where: { id },
+            select: { participantIds: true },
+          });
+
+          // Only approved members can be newly marked present; anyone already listed stays.
+          if (nextParticipantIds !== undefined) {
+            const requested = nextParticipantIds;
+            const before = current?.participantIds || [];
+            const added = requested.filter((pid) => !before.includes(pid));
+            const approved = new Set(
+              (
+                await tx.user.findMany({
+                  where: { id: { in: added }, status: "APPROVED" },
+                  select: { id: true },
+                })
+              ).map((u) => u.id)
+            );
+            nextParticipantIds = requested.filter((pid) => before.includes(pid) || approved.has(pid));
+            dataToUpdate.participantIds = nextParticipantIds;
+          }
+
           const updated = await tx.event.update({
             where: { id },
             data: dataToUpdate,
           });
 
           if (nextParticipantIds !== undefined) {
-            const oldIds = existingEvent.participantIds || [];
-            const newIds = nextParticipantIds.filter((pid) => !oldIds.includes(pid));
-            const removedIds = oldIds.filter((pid) => !nextParticipantIds.includes(pid) && UUID_REGEX.test(pid));
+            const finalIds = nextParticipantIds;
+            const oldIds = current?.participantIds || [];
+            const newIds = finalIds.filter((pid) => !oldIds.includes(pid));
+            const removedIds = oldIds.filter((pid) => !finalIds.includes(pid) && UUID_REGEX.test(pid));
 
             if (newIds.length > 0) {
               const eventTypeObj = await tx.eventType.findFirst({
@@ -209,25 +256,7 @@ export async function PUT(
             }
 
             if (removedIds.length > 0) {
-              // Reverse exactly what the ledger says was awarded for this event, not the
-              // event type's current value (which may have changed or been deleted since).
-              const awarded = await tx.pointTransaction.groupBy({
-                by: ["userId"],
-                where: { eventId: id, userId: { in: removedIds } },
-                _sum: { amount: true },
-              });
-              await tx.pointTransaction.deleteMany({
-                where: { eventId: id, userId: { in: removedIds } },
-              });
-              for (const row of awarded) {
-                const total = row._sum.amount ?? 0;
-                if (total !== 0) {
-                  await tx.user.update({
-                    where: { id: row.userId },
-                    data: { points: { decrement: total } },
-                  });
-                }
-              }
+              await reverseEventPoints(tx, id, removedIds);
             }
           }
 
@@ -328,8 +357,11 @@ export async function DELETE(
 
     if (UUID_REGEX.test(id) && process.env.DATABASE_URL?.trim()) {
       try {
-        await db.event.delete({
-          where: { id },
+        await db.$transaction(async (tx) => {
+          // Same lock as attendance saves, so points can't be added mid-delete.
+          await tx.$queryRaw`SELECT id FROM events WHERE id = ${id}::uuid FOR UPDATE`;
+          await reverseEventPoints(tx, id);
+          await tx.event.delete({ where: { id } });
         });
         deleted = true;
       } catch (dbErr) {

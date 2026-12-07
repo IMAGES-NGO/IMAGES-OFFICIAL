@@ -20,13 +20,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "A valid user ID is required" }, { status: 400 });
     }
 
-    const existing = await db.user.findUnique({ where: { id: userId }, select: { status: true } });
+    const existing = await db.user.findUnique({ where: { id: userId }, select: { status: true, verifiedAt: true } });
     if (!existing) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
-    // Only users who verified their email (PENDING) can be approved.
-    if (existing.status !== "PENDING") {
-      return NextResponse.json({ error: `Only pending requests can be approved (this user is ${existing.status}).` }, { status: 400 });
+    // Only verified emails can be approved: pending requests, or ones rejected earlier.
+    const reconsidering = existing.status === "REJECTED" && existing.verifiedAt !== null;
+    if (existing.status !== "PENDING" && !reconsidering) {
+      return NextResponse.json({ error: `Only pending or rejected requests can be approved (this user is ${existing.status}).` }, { status: 400 });
     }
 
     // Approval always grants MEMBER. Older signups could request ADMIN; that request

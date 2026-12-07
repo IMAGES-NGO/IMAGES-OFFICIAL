@@ -14,9 +14,7 @@ export async function GET() {
         username: true,
         points: true,
       },
-      orderBy: {
-        points: 'desc'
-      },
+      orderBy: [{ points: "desc" }, { username: "asc" }],
       take: 100 // Top 100 members
     });
 

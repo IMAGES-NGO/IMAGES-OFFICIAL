@@ -23,6 +23,9 @@ export async function PUT(
     const { id } = await params;
     const body = await request.json().catch(() => ({}));
     const name = typeof body.name === "string" ? body.name.trim() : undefined;
+    if (name !== undefined && (!name || name.length > 50)) {
+      return NextResponse.json({ error: "Name must be 1 to 50 characters." }, { status: 400 });
+    }
     const { points } = body;
 
     if (points !== undefined && (typeof points !== "number" || !Number.isInteger(points) || points < 0)) {
@@ -32,6 +35,13 @@ export async function PUT(
     const eventType = await db.$transaction(async (tx) => {
       const existing = await tx.eventType.findUnique({ where: { id } });
       if (!existing) return null;
+
+      if (name) {
+        const clash = await tx.eventType.findFirst({
+          where: { name: { equals: name, mode: "insensitive" }, id: { not: id } },
+        });
+        if (clash) return "CLASH" as const;
+      }
 
       const updated = await tx.eventType.update({
         where: { id },
@@ -52,6 +62,9 @@ export async function PUT(
 
     if (!eventType) {
       return NextResponse.json({ error: "Event type not found" }, { status: 404 });
+    }
+    if (eventType === "CLASH") {
+      return NextResponse.json({ error: "An event type with that name already exists." }, { status: 409 });
     }
     return NextResponse.json(eventType);
   } catch (error) {

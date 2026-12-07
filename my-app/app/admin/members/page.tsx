@@ -82,6 +82,27 @@ export default function AdminMembersPage() {
     }
   };
 
+  const approve = async (member: MemberRow) => {
+    if (!confirm(`Approve ${member.username}? They will be able to log in and will get an approval email.`)) return;
+
+    setRoleChanging(member.id);
+    try {
+      const res = await fetch("/api/admin/approve-user", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ userId: member.id }),
+      });
+      const json = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(json.error || "Could not approve");
+      setMembers((list) => list?.map((m) => (m.id === member.id ? { ...m, status: "APPROVED", role: "MEMBER" } : m)) ?? null);
+      toast.success(`${member.username} is approved`);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Could not approve");
+    } finally {
+      setRoleChanging(null);
+    }
+  };
+
   useEffect(() => {
     fetch("/api/admin/members", { cache: "no-store" })
       .then(async (res) => {
@@ -278,6 +299,16 @@ export default function AdminMembersPage() {
                                 className="text-xs font-semibold text-zinc-600 hover:text-zinc-900 hover:underline disabled:opacity-50"
                               >
                                 {isAdmin ? "Remove admin" : "Make admin"}
+                              </button>
+                            )}
+                            {m.status === "REJECTED" && (
+                              <button
+                                type="button"
+                                onClick={() => approve(m)}
+                                disabled={roleChanging === m.id}
+                                className="text-xs font-semibold text-emerald-700 hover:underline disabled:opacity-50"
+                              >
+                                Approve
                               </button>
                             )}
                             <Link href={`/profile/${m.id}`} className="text-xs font-semibold text-sky-700 hover:underline">

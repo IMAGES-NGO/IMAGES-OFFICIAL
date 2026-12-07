@@ -22,6 +22,14 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "You cannot reject your own account." }, { status: 400 });
     }
 
+    const existing = await db.user.findUnique({ where: { id: userId }, select: { status: true } });
+    if (!existing) {
+      return NextResponse.json({ error: "User not found" }, { status: 404 });
+    }
+    if (existing.status !== "PENDING") {
+      return NextResponse.json({ error: `Only pending requests can be rejected (this user is ${existing.status}).` }, { status: 400 });
+    }
+
     const user = await db.user.update({
       where: { id: userId },
       data: { status: "REJECTED" },

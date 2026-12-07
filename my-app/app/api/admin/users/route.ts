@@ -30,7 +30,7 @@ export async function GET() {
     const users = await db.user.findMany({
       where: {
         status: {
-          not: "UNVERIFIED" as any,
+          not: "UNVERIFIED",
         },
       },
       select: {

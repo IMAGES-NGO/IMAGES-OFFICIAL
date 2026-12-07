@@ -4,6 +4,7 @@ import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
 import { devEventsStore } from "@/lib/events-store";
 import { devFallbacksEnabled } from "@/lib/dev-fallback";
+import { registrationOpen } from "@/lib/event-status";
 
 export const dynamic = "force-dynamic";
 
@@ -30,6 +31,10 @@ export async function POST(
         return NextResponse.json({ error: "Event not found." }, { status: 404 });
       }
 
+      if (!registrationOpen(event)) {
+        return NextResponse.json({ error: "Registration is closed for this event." }, { status: 400 });
+      }
+
       // Single atomic UPDATE: appending in SQL (instead of read-modify-write in JS)
       // means two members joining at the same moment can't overwrite each other.
       // The WHERE clause also refuses duplicates and people already participating.
@@ -38,6 +43,7 @@ export async function POST(
         SET requested_participant_ids = array_append(requested_participant_ids, ${userId}),
             updated_at = NOW()
         WHERE id = ${id}::uuid
+          AND attendance_marked = false
           AND NOT (${userId} = ANY(requested_participant_ids))
           AND NOT (${userId} = ANY(participant_ids))`;
 
@@ -59,8 +65,12 @@ export async function POST(
     const devIndex = devEventsStore.findIndex((e) => e.id === id);
     if (devIndex !== -1) {
       const event = devEventsStore[devIndex];
-      const requestedParticipants = (event as any).requestedParticipantIds || [];
-      
+      const requestedParticipants = event.requestedParticipantIds || [];
+
+      if (!registrationOpen(event)) {
+        return NextResponse.json({ error: "Registration is closed for this event." }, { status: 400 });
+      }
+
       if (requestedParticipants.includes(userId)) {
         return NextResponse.json({ error: "You have already registered for this event" }, { status: 400 });
       }
@@ -68,7 +78,7 @@ export async function POST(
       devEventsStore[devIndex] = {
         ...event,
         requestedParticipantIds: [...requestedParticipants, userId],
-      } as any;
+      };
 
       return NextResponse.json({ message: `Your name has been sent to admin for ${event.title} event` });
     }
@@ -118,12 +128,12 @@ export async function DELETE(
     const devIndex = devEventsStore.findIndex((e) => e.id === id);
     if (devIndex !== -1) {
       const event = devEventsStore[devIndex];
-      const requestedParticipants = (event as any).requestedParticipantIds || [];
+      const requestedParticipants = event.requestedParticipantIds || [];
       
       devEventsStore[devIndex] = {
         ...event,
         requestedParticipantIds: requestedParticipants.filter((pId: string) => pId !== userId),
-      } as any;
+      };
 
       return NextResponse.json({ message: `You have withdrawn from ${event.title} event` });
     }
