@@ -6,6 +6,7 @@ import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { signOut, useSession } from "next-auth/react";
+import ThemeToggle from "./ThemeToggle";
 
 export default function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
@@ -25,7 +26,7 @@ export default function Navbar() {
   };
 
   return (
-      <header className="sticky mx-8 md:w-full top-10 z-50 rounded-xl bg-linear-to-b from-slate-50/20 to-slate-50 backdrop-blur-md border border-gray-400/20 shadow-xl flex items-center justify-between px-8 py-4 md:mx-auto md:max-w-5xl md:rounded-2xl md:px-8">
+      <header className="site-header sticky mx-8 md:w-full top-10 z-50 rounded-xl bg-linear-to-b from-slate-50/20 to-slate-50 backdrop-blur-md border border-gray-400/20 shadow-xl flex items-center justify-between px-8 py-4 md:mx-auto md:max-w-5xl md:rounded-2xl md:px-8">
         <Link
           href="/"
           className="font-primary text-lg font-semibold tracking-widest text-black transition-all duration-200 hover:text-slate-900 hover:scale-[1.03] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-900/40 focus-visible:ring-offset-2"
@@ -111,17 +112,21 @@ export default function Navbar() {
               </Link>
             </>
           )}
+          <ThemeToggle />
         </nav>
 
         {/* Mobile menu button */}
-        <button
-          type="button"
-          onClick={() => setMenuOpen((open) => !open)}
-          className="relative text-sm font-medium text-black md:hidden px-3 py-1.5 rounded-md"
-          aria-label="Toggle menu"
-        >
-          {menuOpen ? <X /> : <SquareMenu />}
-        </button>
+        <div className="flex items-center gap-1 md:hidden">
+          <ThemeToggle className="text-black" />
+          <button
+            type="button"
+            onClick={() => setMenuOpen((open) => !open)}
+            className="relative text-sm font-medium text-black px-3 py-1.5 rounded-md"
+            aria-label="Toggle menu"
+          >
+            {menuOpen ? <X /> : <SquareMenu />}
+          </button>
+        </div>
 
         {/* Mobile dropdown */}
         {menuOpen && (

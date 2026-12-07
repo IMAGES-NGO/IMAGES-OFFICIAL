@@ -5,6 +5,7 @@ import Navbar from "./components/Navbar";
 import Footer from "./components/Footer";
 import AutoLogout from "./components/auth/AutoLogout";
 import { Toaster } from "react-hot-toast";
+import { themeScript } from "@/lib/theme";
 
 export const metadata: Metadata = {
   title: "IMAGES",
@@ -17,7 +18,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
+    <html lang="en" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: themeScript }} />
+      </head>
       <body className="min-h-screen flex flex-col antialiased">
         <Providers>
           <Toaster position="top-center" />

@@ -1,0 +1,156 @@
+/* ─────────────────────────────────────────────
+   Site-wide dark theme
+
+   The pages are written with light Tailwind colors, so dark mode remaps those
+   colors here instead of adding `dark:` classes to every element.
+   The calendar page has its own tokens in calendar/calendar.module.css.
+   ───────────────────────────────────────────── */
+
+/* `html.dark` outranks the light :root values in globals.css */
+html.dark {
+  color-scheme: dark;
+
+  /* Same as --surface, matching light mode where page and cards are both white */
+  --background: #171a21;
+  --foreground: #e9eaee;
+  --surface: #171a21;
+
+  /* Neutrals run in reverse */
+  --color-zinc-50: #20232b;
+  --color-zinc-100: #272b34;
+  --color-zinc-200: #323743;
+  --color-zinc-300: #474d5b;
+  --color-zinc-400: #868c9b;
+  --color-zinc-500: #a1a7b4;
+  --color-zinc-600: #bbc0ca;
+  --color-zinc-700: #d2d5dd;
+  --color-zinc-800: #e4e6ec;
+  --color-zinc-900: #f2f3f5;
+  --color-gray-200: #323743;
+  --color-gray-300: #474d5b;
+
+  /* Pale tints become deep tints */
+  --color-sky-50: color-mix(in srgb, #0ea5e9 12%, var(--surface));
+  --color-sky-100: color-mix(in srgb, #0ea5e9 22%, var(--surface));
+  --color-sky-200: color-mix(in srgb, #0ea5e9 32%, var(--surface));
+  --color-red-50: color-mix(in srgb, #ef4444 12%, var(--surface));
+  --color-red-100: color-mix(in srgb, #ef4444 22%, var(--surface));
+  --color-red-200: color-mix(in srgb, #ef4444 34%, var(--surface));
+  --color-rose-50: color-mix(in srgb, #f43f5e 12%, var(--surface));
+  --color-rose-100: color-mix(in srgb, #f43f5e 22%, var(--surface));
+  --color-rose-200: color-mix(in srgb, #f43f5e 34%, var(--surface));
+  --color-amber-50: color-mix(in srgb, #f59e0b 12%, var(--surface));
+  --color-amber-100: color-mix(in srgb, #f59e0b 22%, var(--surface));
+  --color-amber-200: color-mix(in srgb, #f59e0b 34%, var(--surface));
+  --color-orange-50: color-mix(in srgb, #f97316 12%, var(--surface));
+  --color-orange-100: color-mix(in srgb, #f97316 22%, var(--surface));
+  --color-orange-200: color-mix(in srgb, #f97316 34%, var(--surface));
+  --color-yellow-50: color-mix(in srgb, #eab308 12%, var(--surface));
+  --color-emerald-50: color-mix(in srgb, #10b981 12%, var(--surface));
+  --color-emerald-100: color-mix(in srgb, #10b981 22%, var(--surface));
+  --color-emerald-200: color-mix(in srgb, #10b981 34%, var(--surface));
+  --color-green-50: color-mix(in srgb, #22c55e 12%, var(--surface));
+  --color-teal-50: color-mix(in srgb, #14b8a6 12%, var(--surface));
+  --color-lime-100: color-mix(in srgb, #84cc16 22%, var(--surface));
+  --color-violet-100: color-mix(in srgb, #8b5cf6 22%, var(--surface));
+  --color-purple-50: color-mix(in srgb, #a855f7 12%, var(--surface));
+  --color-indigo-50: color-mix(in srgb, #6366f1 12%, var(--surface));
+}
+
+.dark body {
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+/* Same layer as Tailwind utilities, with `:where(.dark)` adding no specificity,
+   so hover: and focus: variants on these elements still win. */
+@layer utilities {
+  /* Surfaces */
+  :where(.dark) .bg-white { background-color: var(--surface); }
+  :where(.dark) .hover\:bg-white:hover { background-color: var(--surface); }
+  :where(.dark) .bg-white\/95 { background-color: color-mix(in srgb, var(--surface) 95%, transparent); }
+  :where(.dark) .bg-white\/90 { background-color: color-mix(in srgb, var(--surface) 90%, transparent); }
+  :where(.dark) .bg-white\/60 { background-color: color-mix(in srgb, var(--surface) 60%, transparent); }
+  :where(.dark) .bg-\[\#FAFAFA\] { background-color: #121419; }
+  :where(.dark) .bg-slate-50\/50 { background-color: var(--color-zinc-50); }
+  :where(.dark) .hover\:bg-slate-50:hover { background-color: var(--color-zinc-100); }
+
+  /* Text and borders */
+  :where(.dark) .text-black,
+  :where(.dark) .hover\:text-black:hover { color: var(--foreground); }
+  :where(.dark) .border-black,
+  :where(.dark) .focus\:border-black:focus { border-color: var(--foreground); }
+  :where(.dark) .ring-black,
+  :where(.dark) .focus\:ring-black:focus { --tw-ring-color: var(--foreground); }
+
+  :where(.dark) .text-sky-600 { color: var(--color-sky-400, #38bdf8); }
+  :where(.dark) .text-sky-700,
+  :where(.dark) .text-sky-800 { color: #7dd3fc; }
+  :where(.dark) .text-red-600,
+  :where(.dark) .text-red-700,
+  :where(.dark) .text-red-800 { color: #fca5a5; }
+  :where(.dark) .text-rose-600,
+  :where(.dark) .text-rose-700 { color: #fda4af; }
+  :where(.dark) .text-amber-600,
+  :where(.dark) .text-amber-700,
+  :where(.dark) .text-amber-800,
+  :where(.dark) .text-amber-900 { color: #fcd34d; }
+  :where(.dark) .text-orange-600 { color: #fdba74; }
+  :where(.dark) .text-emerald-600,
+  :where(.dark) .text-emerald-700,
+  :where(.dark) .text-emerald-800 { color: #6ee7b7; }
+  :where(.dark) .text-lime-700 { color: #bef264; }
+  :where(.dark) .text-violet-700 { color: #c4b5fd; }
+}
+
+/* Solid black buttons flip to light buttons */
+.dark .bg-black.text-white,
+.dark .bg-zinc-900.text-white {
+  background-color: #f2f3f5;
+  color: #121419;
+}
+
+.dark .bg-black.text-white:hover,
+.dark .bg-zinc-900.text-white:hover {
+  background-color: #d2d5dd;
+}
+
+.dark .bg-zinc-900.text-white.hover\:bg-sky-600:hover {
+  background-color: #0284c7;
+  color: #ffffff;
+}
+
+/* Photo backdrops stay dark */
+.dark .bg-zinc-900:not(.text-white) {
+  background-color: #0b0c0f;
+}
+
+/* Navbar */
+.dark .site-header {
+  background-image: none;
+  background-color: rgb(30 33 42 / 0.85);
+  border-color: rgb(255 255 255 / 0.1);
+}
+
+.dark .site-header a:not(.bg-black):hover {
+  color: #ffffff;
+}
+
+/* Home hero: dim the photo so light text stays readable */
+.dark .custom-hero-bg {
+  background-image: linear-gradient(rgb(10 12 18 / 0.62), rgb(10 12 18 / 0.5)),
+    url("/assets/images/bg-image.jpg");
+}
+
+.dark .custom-hero-bg button:hover {
+  color: #121419;
+  background-color: #ffffff;
+}
+
+.dark .toolbar-sticky.is-stuck {
+  background-color: rgb(23 26 33 / 0.92);
+}
+
+.dark .skeleton-shimmer {
+  background-image: linear-gradient(90deg, #20232b 25%, #2b2f39 50%, #20232b 75%);
+}
