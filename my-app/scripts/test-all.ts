@@ -290,29 +290,14 @@ async function runTestSuite() {
   );
 
   await test(
-    "Login Schema & Role Discrimination",
-    "Verifies login requires email, password, and restricted enum role ('ADMIN' | 'MEMBER')",
+    "Login Schema",
+    "Verifies login requires an email and a password; the role comes from the account",
     () => {
-      const adminLogin = loginSchema.safeParse({
-        email: "admin@imagesngo.org",
-        password: "AdminImages2026!",
-        role: "ADMIN",
-      });
-      assert(adminLogin.success, "ADMIN role login payload accepted");
+      const login = loginSchema.safeParse({ email: "member@imagesngo.org", password: "MemberImages2026!" });
+      assert(login.success, "Email and password accepted");
 
-      const memberLogin = loginSchema.safeParse({
-        email: "member@imagesngo.org",
-        password: "MemberImages2026!",
-        role: "MEMBER",
-      });
-      assert(memberLogin.success, "MEMBER role login payload accepted");
-
-      const invalidRole = loginSchema.safeParse({
-        email: "hacker@imagesngo.org",
-        password: "Password123!",
-        role: "SUPERUSER",
-      });
-      assert(!invalidRole.success, "Unapproved role rejected");
+      const missingPassword = loginSchema.safeParse({ email: "member@imagesngo.org", password: "" });
+      assert(!missingPassword.success, "Empty password rejected");
     }
   );
 

@@ -110,3 +110,13 @@ model PointTransaction {
   @@map("point_transactions")
 }
 
+
+/// Attempt counters for sign-in, signup and reset limits (see lib/rate-limit.ts).
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime @map("reset_at")
+
+  @@index([resetAt])
+  @@map("rate_limits")
+}

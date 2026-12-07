@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createHash } from "crypto";
+import { hashOtp } from "@/lib/otp";
 import bcrypt from "bcryptjs";
 import { db } from "@/lib/db";
 import { resetPasswordSchema } from "@/lib/validations/auth";
@@ -8,7 +8,7 @@ import { checkRateLimit, resetRateLimit, getClientIp } from "@/lib/rate-limit";
 export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
-    const ipLimit = checkRateLimit(`reset-ip:${ip}`, 10, 15 * 60 * 1000);
+    const ipLimit = await checkRateLimit(`reset-ip:${ip}`, 60, 15 * 60 * 1000);
     if (!ipLimit.success) {
       return NextResponse.json(
         { error: "Too many attempts from this connection. Please try again later." },
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     const otp = parsed.data.otp;
 
     // Rate limit OTP guessing attempts per email (max 5 attempts per 15 mins)
-    const emailLimit = checkRateLimit(`reset-email:${email}`, 5, 15 * 60 * 1000);
+    const emailLimit = await checkRateLimit(`reset-email:${email}`, 5, 15 * 60 * 1000);
     if (!emailLimit.success) {
       return NextResponse.json(
         { error: "Too many incorrect verification attempts. Please wait 15 minutes or request a new code." },
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
       where: { email },
     });
 
-    if (!user) {
+    if (!user || (user.status !== "APPROVED" && user.status !== "PENDING")) {
       return NextResponse.json(
         { error: "Invalid verification code or email." },
         { status: 400 }
@@ -47,7 +47,7 @@ export async function POST(request: Request) {
     }
 
     // Verify OTP
-    const otpHash = createHash("sha256").update(otp).digest("hex");
+    const otpHash = hashOtp("reset", otp);
     
     if (user.otpHash !== otpHash) {
       return NextResponse.json(
@@ -77,7 +77,7 @@ export async function POST(request: Request) {
     });
 
     // Reset rate limiter on successful reset
-    resetRateLimit(`reset-email:${email}`);
+    await resetRateLimit(`reset-email:${email}`);
 
     return NextResponse.json(
       { message: "Your password has been successfully reset." },

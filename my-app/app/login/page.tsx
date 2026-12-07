@@ -17,7 +17,6 @@ function LoginForm() {
     const [showPassword, setShowPassword] = useState(false);
     const { register, handleSubmit, formState: { errors, isSubmitting } } = useForm<LoginInput>({
         resolver: zodResolver(loginSchema),
-        defaultValues: { role: "MEMBER" },
         mode: "onBlur",
     });
 
@@ -25,7 +24,11 @@ function LoginForm() {
         setFormError("");
         const result = await signIn("credentials", { ...data, redirect: false, callbackUrl });
         if (!result || result.error) {
-            setFormError("Invalid credentials, account type, or unverified email.");
+            setFormError(
+                result?.error?.startsWith("Too many")
+                    ? result.error
+                    : "Incorrect email or password, or your account is not approved yet."
+            );
             return;
         }
         router.push(result.url ?? callbackUrl);
@@ -36,6 +39,9 @@ function LoginForm() {
             <div className="w-full max-w-sm">
                 <h1 className="text-2xl font-semibold text-black">Log in to IMAGES</h1>
                 <p className="mt-2 text-sm text-zinc-600">Welcome back - enter your details below.</p>
+                {searchParams.get("reason") === "idle" && !formError && (
+                    <p role="status" className="mt-4 text-sm text-zinc-600">You were signed out after 15 minutes of inactivity.</p>
+                )}
                 {formError && <p role="alert" className="mt-4 text-sm text-red-600">{formError}</p>}
                 <form onSubmit={handleSubmit(onSubmit)} className="mt-8 flex flex-col gap-5" noValidate>
                     <div>
@@ -55,15 +61,6 @@ function LoginForm() {
                             </button>
                         </div>
                         {errors.password && <p className="mt-1 text-xs text-red-600">{errors.password.message}</p>}
-                    </div>
-                    <div>
-                        <label htmlFor="role" className="block text-sm font-medium text-black">Account type</label>
-                        <select id="role" {...register("role")} className="mt-1 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-black">
-                            <option value="MEMBER">Member</option>
-                            <option value="ADMIN">Admin</option>
-                        </select>
-
-                        {errors.role && <p className="mt-1 text-xs text-red-600">{errors.role.message}</p>}
                     </div>
                     <button type="submit" disabled={isSubmitting} className="mt-2 rounded-full bg-black px-6 py-3 text-sm font-medium text-white disabled:opacity-50">
                         {isSubmitting ? "Logging in..." : "Log in"}

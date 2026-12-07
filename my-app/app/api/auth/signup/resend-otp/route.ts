@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createHash, randomInt } from "crypto";
+import { hashOtp, newOtp } from "@/lib/otp";
 import { db } from "@/lib/db";
 import { forgotPasswordSchema } from "@/lib/validations/auth";
 import { sendSignupOtp } from "@/lib/email";
@@ -8,7 +8,7 @@ import { checkRateLimit, getClientIp } from "@/lib/rate-limit";
 export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
-    const ipLimit = checkRateLimit(`resend-ip:${ip}`, 5, 15 * 60 * 1000);
+    const ipLimit = await checkRateLimit(`resend-ip:${ip}`, 40, 15 * 60 * 1000);
     if (!ipLimit.success) {
       return NextResponse.json(
         { error: "Too many requests from this network. Please try again later." },
@@ -24,7 +24,7 @@ export async function POST(request: Request) {
 
     const email = parsed.data.email.toLowerCase();
 
-    const emailLimit = checkRateLimit(`resend-email:${email}`, 3, 10 * 60 * 1000);
+    const emailLimit = await checkRateLimit(`resend-email:${email}`, 3, 10 * 60 * 1000);
     if (!emailLimit.success) {
       return NextResponse.json(
         { error: "Too many verification requests for this email. Please wait a few minutes." },
@@ -43,8 +43,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const otp = randomInt(100000, 1000000).toString();
-    const otpHash = createHash("sha256").update(otp).digest("hex");
+    const otp = newOtp();
+    const otpHash = hashOtp("signup", otp);
     const otpExpiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
 
     await db.user.update({

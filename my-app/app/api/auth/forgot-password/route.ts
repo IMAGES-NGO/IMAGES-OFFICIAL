@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createHash, randomInt } from "crypto";
+import { hashOtp, newOtp } from "@/lib/otp";
 import { db } from "@/lib/db";
 import { forgotPasswordSchema } from "@/lib/validations/auth";
 import { sendPasswordResetOtp } from "@/lib/email";
@@ -9,7 +9,7 @@ export async function POST(request: Request) {
   try {
     // 1. IP-level rate limiting to prevent Brevo quota exhaustion
     const ip = getClientIp(request);
-    const ipLimit = checkRateLimit(`forgot-ip:${ip}`, 5, 15 * 60 * 1000);
+    const ipLimit = await checkRateLimit(`forgot-ip:${ip}`, 30, 15 * 60 * 1000);
     if (!ipLimit.success) {
       return NextResponse.json(
         { error: "Too many password reset requests from this connection. Please try again in 15 minutes." },
@@ -27,7 +27,7 @@ export async function POST(request: Request) {
     const email = parsed.data.email.toLowerCase();
 
     // 2. Email-level rate limiting (max 3 per 15 minutes per email)
-    const emailLimit = checkRateLimit(`forgot-email:${email}`, 3, 15 * 60 * 1000);
+    const emailLimit = await checkRateLimit(`forgot-email:${email}`, 3, 15 * 60 * 1000);
     if (!emailLimit.success) {
       return NextResponse.json(
         { error: "Too many reset requests for this email. Please check your inbox or wait 15 minutes." },
@@ -39,9 +39,9 @@ export async function POST(request: Request) {
       where: { email },
     });
 
-    // If the user does not exist, we still return a generic success response
-    // to prevent email enumeration attacks.
-    if (!user) {
+    // Same reply when there is no account, so the response doesn't reveal who has one.
+    // Unfinished signups are skipped: a reset code would replace their signup code.
+    if (!user || (user.status !== "APPROVED" && user.status !== "PENDING")) {
       return NextResponse.json(
         { message: "If an account with that email exists, we have sent a password reset code." },
         { status: 200 }
@@ -49,8 +49,8 @@ export async function POST(request: Request) {
     }
 
     // Generate a new 6-digit OTP
-    const otp = randomInt(100000, 1000000).toString();
-    const otpHash = createHash("sha256").update(otp).digest("hex");
+    const otp = newOtp();
+    const otpHash = hashOtp("reset", otp);
     const otpExpiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes from now
 
     await db.user.update({

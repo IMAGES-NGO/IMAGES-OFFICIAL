@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createHash } from "crypto";
+import { hashOtp } from "@/lib/otp";
 import { db } from "@/lib/db";
 import { verifyOtpSchema } from "@/lib/validations/auth";
 import { checkRateLimit, resetRateLimit, getClientIp } from "@/lib/rate-limit";
@@ -7,7 +7,7 @@ import { checkRateLimit, resetRateLimit, getClientIp } from "@/lib/rate-limit";
 export async function POST(request: Request) {
   try {
     const ip = getClientIp(request);
-    const ipLimit = checkRateLimit(`verify-otp-ip:${ip}`, 10, 15 * 60 * 1000);
+    const ipLimit = await checkRateLimit(`verify-otp-ip:${ip}`, 80, 15 * 60 * 1000);
     if (!ipLimit.success) {
       return NextResponse.json(
         { error: "Too many attempts from this connection. Please try again later." },
@@ -25,7 +25,7 @@ export async function POST(request: Request) {
     const otp = parsed.data.otp;
 
     // Rate limit verification attempts (max 5 tries per 15 minutes)
-    const emailLimit = checkRateLimit(`verify-otp-email:${email}`, 5, 15 * 60 * 1000);
+    const emailLimit = await checkRateLimit(`verify-otp-email:${email}`, 5, 15 * 60 * 1000);
     if (!emailLimit.success) {
       return NextResponse.json(
         { error: "Too many incorrect verification attempts. Please wait 15 minutes or request a new code." },
@@ -62,19 +62,19 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Verification code has expired. Please request a new code." }, { status: 400 });
     }
 
-    const calculatedHash = createHash("sha256").update(otp).digest("hex");
+    const calculatedHash = hashOtp("signup", otp);
     if (user.otpHash !== calculatedHash) {
       return NextResponse.json({ error: "Invalid verification code. Please try again." }, { status: 400 });
     }
 
     // Reset rate limiter on successful verification
-    resetRateLimit(`verify-otp-email:${email}`);
+    await resetRateLimit(`verify-otp-email:${email}`);
 
     // Mark as verified and transition to PENDING admin approval
     const updatedUser = await db.user.update({
       where: { id: user.id },
       data: {
-        status: "PENDING" as any,
+        status: "PENDING",
         verifiedAt: new Date(),
         otpHash: null,
         otpExpiresAt: null,

@@ -1,59 +1,51 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
 import { useSession, signOut } from "next-auth/react";
 
 // 15 minutes inactivity timeout
-const INACTIVITY_TIMEOUT = 15 * 60 * 1000; 
+const INACTIVITY_TIMEOUT = 15 * 60 * 1000;
+const CHECK_EVERY = 15 * 1000;
+// Shared by every tab, so working in one tab keeps the others signed in.
+const ACTIVITY_KEY = "lastActivity";
 
 export default function AutoLogout() {
-  const { data: session, status } = useSession();
-  const timeoutRef = useRef<NodeJS.Timeout | null>(null);
-
-  const resetTimer = () => {
-    if (timeoutRef.current) {
-      clearTimeout(timeoutRef.current);
-    }
-    
-    // Only set the timer if the user is authenticated
-    if (status === "authenticated") {
-      timeoutRef.current = setTimeout(() => {
-        // Log the user out after inactivity
-        signOut({ callbackUrl: "/login?message=Session expired due to inactivity" });
-      }, INACTIVITY_TIMEOUT);
-    }
-  };
+  const { status } = useSession();
 
   useEffect(() => {
-    // Initial timer setup
-    resetTimer();
+    if (status !== "authenticated") return;
 
-    // Events that count as user activity
-    const events = [
-      "mousemove",
-      "keydown",
-      "click",
-      "scroll",
-      "touchstart"
-    ];
+    // Used on its own if the browser blocks storage.
+    let lastSeen = Date.now();
+    let lastWrite = 0;
 
-    const handleActivity = () => {
-      resetTimer();
+    const markActive = () => {
+      lastSeen = Date.now();
+      if (lastSeen - lastWrite < 1000) return; // mousemove fires constantly
+      lastWrite = lastSeen;
+      try {
+        localStorage.setItem(ACTIVITY_KEY, String(lastSeen));
+      } catch {}
     };
 
-    if (status === "authenticated") {
-      events.forEach((event) => {
-        window.addEventListener(event, handleActivity);
-      });
-    }
+    const check = () => {
+      let shared = 0;
+      try {
+        shared = Number(localStorage.getItem(ACTIVITY_KEY)) || 0;
+      } catch {}
+      if (Date.now() - Math.max(lastSeen, shared) >= INACTIVITY_TIMEOUT) {
+        signOut({ callbackUrl: "/login?reason=idle" });
+      }
+    };
+
+    const events = ["mousemove", "keydown", "click", "scroll", "touchstart"];
+    markActive();
+    events.forEach((event) => window.addEventListener(event, markActive));
+    const timer = setInterval(check, CHECK_EVERY);
 
     return () => {
-      if (timeoutRef.current) {
-        clearTimeout(timeoutRef.current);
-      }
-      events.forEach((event) => {
-        window.removeEventListener(event, handleActivity);
-      });
+      clearInterval(timer);
+      events.forEach((event) => window.removeEventListener(event, markActive));
     };
   }, [status]);
 

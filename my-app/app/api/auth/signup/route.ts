@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { createHash, randomInt } from "crypto";
+import { hashOtp, newOtp } from "@/lib/otp";
 import bcrypt from "bcryptjs";
 import { Prisma } from "@prisma/client";
 import { db } from "@/lib/db";
@@ -11,7 +11,7 @@ export async function POST(request: Request) {
   try {
     // 1. IP-level rate limiting to prevent automated Brevo quota abuse
     const ip = getClientIp(request);
-    const ipLimit = checkRateLimit(`signup-ip:${ip}`, 5, 15 * 60 * 1000);
+    const ipLimit = await checkRateLimit(`signup-ip:${ip}`, 40, 15 * 60 * 1000);
     if (!ipLimit.success) {
       return NextResponse.json(
         { error: "Too many signup attempts from this connection. Please try again in 15 minutes." },
@@ -29,7 +29,7 @@ export async function POST(request: Request) {
     const username = parsed.data.username.toLowerCase();
 
     // 2. Email-level rate limiting (max 3 signup attempts per 15 mins for the same email)
-    const emailLimit = checkRateLimit(`signup-email:${email}`, 3, 15 * 60 * 1000);
+    const emailLimit = await checkRateLimit(`signup-email:${email}`, 3, 15 * 60 * 1000);
     if (!emailLimit.success) {
       return NextResponse.json(
         { error: "Too many signup verification attempts for this email. Please check your inbox or wait 15 minutes." },
@@ -37,72 +37,52 @@ export async function POST(request: Request) {
       );
     }
 
-    // Check if an existing account is present
-    const existingUser = await db.user.findFirst({
-      where: {
-        OR: [{ email }, { username }],
-      },
+    // Signups never verified within a week stop holding their email and username.
+    await db.user.deleteMany({
+      where: { status: "UNVERIFIED", createdAt: { lt: new Date(Date.now() - 7 * 24 * 60 * 60 * 1000) } },
     });
 
-    if (existingUser) {
-      const currentStatus = existingUser.status as string;
-      if (currentStatus === "APPROVED") {
-        return NextResponse.json(
-          { error: "An account with that email or username already exists. Please log in." },
-          { status: 409 }
-        );
-      }
-      if (currentStatus === "PENDING") {
-        return NextResponse.json(
-          { error: "A signup request with that email or username is already pending administrator approval." },
-          { status: 409 }
-        );
-      }
-      if (currentStatus === "REJECTED") {
-        return NextResponse.json(
-          { error: "A registration request with that email or username was previously declined." },
-          { status: 409 }
-        );
-      }
+    const [byEmail, byUsername] = await Promise.all([
+      db.user.findUnique({ where: { email } }),
+      db.user.findFirst({ where: { username: { equals: username, mode: "insensitive" } } }),
+    ]);
 
-      // If existing user is UNVERIFIED, check if it's the same email
-      if (existingUser.email !== email) {
-        return NextResponse.json(
-          { error: "That username is already reserved. Please choose another." },
-          { status: 409 }
-        );
-      }
+    if (byEmail?.status === "APPROVED") {
+      return NextResponse.json({ error: "An account with that email already exists. Please log in." }, { status: 409 });
+    }
+    if (byEmail?.status === "PENDING") {
+      return NextResponse.json({ error: "A signup request with that email is already pending administrator approval." }, { status: 409 });
+    }
+    if (byEmail?.status === "REJECTED") {
+      return NextResponse.json(
+        { error: "A registration request with that email was previously declined. Contact an admin to have it reviewed." },
+        { status: 409 }
+      );
     }
 
-    const otp = randomInt(100000, 1000000).toString();
-    const otpHash = createHash("sha256").update(otp).digest("hex");
+    if (byUsername && byUsername.id !== byEmail?.id) {
+      // An unfinished signup whose code has expired gives the name up.
+      const abandoned =
+        byUsername.status === "UNVERIFIED" && (!byUsername.otpExpiresAt || byUsername.otpExpiresAt < new Date());
+      if (!abandoned) {
+        return NextResponse.json({ error: "That username is already taken. Please choose another." }, { status: 409 });
+      }
+      await db.user.delete({ where: { id: byUsername.id } });
+    }
+
+    const otp = newOtp();
+    const otpHash = hashOtp("signup", otp);
     const otpExpiresAt = new Date(Date.now() + 30 * 60 * 1000); // 30 minutes
     const passwordHash = await bcrypt.hash(parsed.data.password, 12);
 
-    if (existingUser && (existingUser.status as string) === "UNVERIFIED") {
+    if (byEmail) {
       await db.user.update({
-        where: { id: existingUser.id },
-        data: {
-          username,
-          passwordHash,
-          role: "MEMBER",
-          otpHash,
-          otpExpiresAt,
-          verifiedAt: null,
-        },
+        where: { id: byEmail.id },
+        data: { username, passwordHash, role: "MEMBER", otpHash, otpExpiresAt, verifiedAt: null },
       });
     } else {
       await db.user.create({
-        data: {
-          username,
-          email,
-          passwordHash,
-          role: "MEMBER",
-          status: "UNVERIFIED" as any,
-          otpHash,
-          otpExpiresAt,
-          verifiedAt: null,
-        },
+        data: { username, email, passwordHash, role: "MEMBER", status: "UNVERIFIED", otpHash, otpExpiresAt, verifiedAt: null },
       });
     }
 

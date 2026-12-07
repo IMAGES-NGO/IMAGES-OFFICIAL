@@ -22,7 +22,24 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 ## Authentication setup
 
-Copy `.env.example` to `.env.local`, set `DATABASE_URL` to your Neon connection string, and generate a long random `NEXTAUTH_SECRET`. This project uses Prisma; run `npm run prisma:push` once to create the `users` table in Neon before using signup, then run `npm run prisma:generate` after schema changes.
+Copy `.env.example` to `.env.local`, set `DATABASE_URL` to your Neon connection string, and generate a long random `NEXTAUTH_SECRET`. This project uses Prisma; run `npm run prisma:deploy` once to create the tables in an empty database.
+
+## Database changes
+
+Schema changes go through Prisma migrations in `prisma/migrations` (baselined as `0_init`):
+
+- Change `prisma/schema.prisma`, then run `npm run prisma:migrate -- --name what-changed` against a development database. This writes a reviewable SQL migration.
+- On the live database, run `npm run prisma:deploy` to apply new migrations.
+- Avoid `prisma:push` on the live database: it changes tables without recording a migration, which makes the two drift apart.
+
+## Image uploads
+
+Uploads go to Cloudinary. The API key must be allowed to upload (Cloudinary console, Settings, API Keys). If Cloudinary refuses an upload, images up to 1 MB are kept inside the database as a stopgap and the admin sees a warning. Once uploads work, move them with:
+
+```bash
+npx tsx --env-file=.env scripts/migrate-images-to-cloudinary.ts          # dry run
+npx tsx --env-file=.env scripts/migrate-images-to-cloudinary.ts --apply
+```
 
 The app uses NextAuth Credentials with JWT sessions. NextAuth stores the session in an HTTP-only cookie; passwords are stored only as bcrypt hashes and are never sent to the client.
 
@@ -38,7 +55,7 @@ The project includes an Admin Dashboard at `/admin/dashboard` for managing NGO e
    CLOUDINARY_API_KEY=your_api_key
    CLOUDINARY_API_SECRET=your_api_secret
    ```
-4. Run `npm run prisma:push` to sync the `events`, `users`, and `media_images` tables with your PostgreSQL/Neon database.
+4. Run `npm run prisma:deploy` to create or update the tables in your PostgreSQL/Neon database.
 5. Navigate to `/admin/dashboard` to create, edit, or delete events, upload event images to Cloudinary, and select members for event participant rosters. Public events can be viewed at `/events`.
 
 ## User Profiles
@@ -65,7 +82,7 @@ Users (and admins, on any profile) can edit these optional fields with the **Edi
 
 `PATCH` bodies may contain any subset of `sid`, `phone`, `dateOfBirth`, `residence`. Omitted fields are unchanged and an empty string clears a field. Validation errors come back as `400` with `fieldErrors`. Validation lives in `lib/validations/profile.ts`.
 
-> After pulling this change, run `npm run prisma:push` to add the new columns to your database, then restart the dev server.
+> After pulling this change, run `npm run prisma:deploy` to update your database, then restart the dev server.
 
 Profile data is assembled in `lib/profile.ts` (`getUserProfile`, `updateUserProfile`, `canViewProfile`). The password hash and OTP fields are never returned.
 

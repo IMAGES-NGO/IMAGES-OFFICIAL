@@ -61,7 +61,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     if (status === "unauthenticated") {
-      router.push("/api/auth/signin"); 
+      router.push("/login?callbackUrl=/dashboard"); 
     }
   }, [status, router]);
 
