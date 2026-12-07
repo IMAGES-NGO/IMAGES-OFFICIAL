@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback, Suspense } from "react";
+import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
-import Image from "next/image";
+import toast from "react-hot-toast";
+import Image from "@/app/components/SafeImage";
 import {
   Calendar,
   Clock,
@@ -51,6 +53,7 @@ interface EventItem {
   coverImage?: string | null;
   images: string[];
   participantIds: string[];
+  participantCount?: number;
   requestedParticipantIds?: string[];
   participants?: ParticipantUser[];
   requestedParticipants?: ParticipantUser[];
@@ -59,6 +62,7 @@ interface EventItem {
   startTime?: string | null;
   endTime?: string | null;
   status: string;
+  attendanceMarked?: boolean;
   createdAt?: string;
 }
 
@@ -96,6 +100,8 @@ function getCategoryConfig(eventType: string): CategoryConfig {
 /* ─────────────────────────────────────────────
    Helpers
    ───────────────────────────────────────────── */
+
+const PAGE_SIZE = 12;
 
 function formatEventDate(dateStr: string) {
   const d = new Date(dateStr);
@@ -245,8 +251,8 @@ function EventCard({
           <div className="flex items-center gap-1.5 text-xs text-zinc-400 font-secondary">
             <Users className="h-3.5 w-3.5" />
             <span>
-              {event.participantIds?.length || 0}{" "}
-              {event.participantIds?.length === 1 ? "participant" : "participants"}
+              {event.participantCount || 0}{" "}
+              {event.participantCount === 1 ? "participant" : "participants"}
             </span>
           </div>
           <span className="inline-flex items-center gap-1 text-xs font-semibold text-sky-600 group-hover:text-sky-700 transition-all">
@@ -269,15 +275,22 @@ function EventCard({
    Main Page
    ───────────────────────────────────────────── */
 
-export default function EventsPage() {
+function EventsContent() {
+  const searchParams = useSearchParams();
   const { data: session } = useSession();
   const [events, setEvents] = useState<EventItem[]>([]);
+  const [page, setPage] = useState(1);
+  const [totals, setTotals] = useState({ matching: 0, all: 0, upcoming: 0 });
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [reloadKey, setReloadKey] = useState(0);
   const [dbCategories, setDbCategories] = useState<CategoryConfig[]>([getCategoryConfig("ALL")]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("ALL");
+  // Filters start from the URL, so shared links open filtered.
+  const [searchQuery, setSearchQuery] = useState(() => searchParams.get("q") ?? "");
+  const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get("q") ?? "");
+  const [selectedCategory, setSelectedCategory] = useState(() => searchParams.get("category")?.toUpperCase() || "ALL");
 
   // Modal state
   const [extendedEvent, setExtendedEvent] = useState<EventItem | null>(null);
@@ -292,53 +305,73 @@ export default function EventsPage() {
   const toolbarRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLElement>(null);
 
-  /* ─── Data fetching ─── */
+  /* ─── Categories ─── */
   useEffect(() => {
-    async function loadEvents() {
+    fetch("/api/admin/event-types")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => {
+        if (Array.isArray(data)) {
+          setDbCategories([getCategoryConfig("ALL"), ...data.map((t: { name: string }) => getCategoryConfig(t.name))]);
+        }
+      })
+      .catch((err) => console.error("Failed to load categories:", err));
+  }, []);
+
+  /* ─── One page of events, filtered by the server ─── */
+  const fetchPage = useCallback(
+    async (pageNumber: number, signal?: AbortSignal) => {
+      const params = new URLSearchParams({ limit: String(PAGE_SIZE), page: String(pageNumber) });
+      if (selectedCategory !== "ALL") params.set("type", selectedCategory);
+      if (debouncedSearch) params.set("search", debouncedSearch);
+
+      const res = await fetch(`/api/events?${params}`, { signal });
+      const data = await res.json();
+      if (!res.ok || !data.events) throw new Error(data.error || "Failed to load events");
+
+      setEvents((prev) => (pageNumber === 1 ? data.events : [...prev, ...data.events]));
+      setPage(pageNumber);
+      setHasMore(data.hasMore);
+      setTotals({ matching: data.total, all: data.totalAll, upcoming: data.upcoming });
+    },
+    [selectedCategory, debouncedSearch]
+  );
+
+  useEffect(() => {
+    // Cancel the previous request so a slow one can't replace newer results.
+    const controller = new AbortController();
+    async function loadFirstPage() {
+      setLoading(true);
+      setFetchError(false);
       try {
-        setFetchError(false);
-        const [res, catRes] = await Promise.all([
-          fetch("/api/events"),
-          fetch("/api/admin/event-types")
-        ]);
-        const [data, catData] = await Promise.all([
-          res.json(),
-          catRes.json()
-        ]);
-        if (res.ok && data.events) {
-          setEvents(data.events);
-        } else {
-          setFetchError(true);
-        }
-        if (catRes.ok && Array.isArray(catData)) {
-          const cats = catData.map((t: any) => getCategoryConfig(t.name));
-          setDbCategories([getCategoryConfig("ALL"), ...cats]);
-        }
+        await fetchPage(1, controller.signal);
       } catch (err) {
+        if (controller.signal.aborted) return;
         console.error("Failed to load public events:", err);
         setFetchError(true);
-      } finally {
-        setLoading(false);
       }
+      if (!controller.signal.aborted) setLoading(false);
     }
-    loadEvents();
-  }, []);
+    loadFirstPage();
+    return () => controller.abort();
+  }, [fetchPage, reloadKey]);
+
+  const loadMore = async () => {
+    setLoadingMore(true);
+    try {
+      await fetchPage(page + 1);
+    } catch (err) {
+      console.error("Failed to load more events:", err);
+      toast.error("Could not load more events. Please try again.");
+    } finally {
+      setLoadingMore(false);
+    }
+  };
 
   /* ─── Debounced search ─── */
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250);
     return () => clearTimeout(timer);
   }, [searchQuery]);
-
-  /* ─── URL sync (read on mount) ─── */
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const params = new URLSearchParams(window.location.search);
-    const c = params.get("category");
-    const q = params.get("q");
-    if (c) setSelectedCategory(c);
-    if (q) { setSearchQuery(q); setDebouncedSearch(q); }
-  }, []);
 
   /* ─── URL sync (write on change) ─── */
   useEffect(() => {
@@ -351,23 +384,6 @@ export default function EventsPage() {
     window.history.replaceState(null, "", url);
   }, [selectedCategory, debouncedSearch]);
 
-  /* ─── Filtering ─── */
-  const filteredEvents = useMemo(() => {
-    return events.filter((evt) => {
-      const matchesCategory =
-        selectedCategory === "ALL" || evt.eventType.toUpperCase() === selectedCategory;
-      const q = debouncedSearch.toLowerCase();
-      const matchesSearch =
-        !q ||
-        evt.title.toLowerCase().includes(q) ||
-        evt.description.toLowerCase().includes(q) ||
-        evt.location.toLowerCase().includes(q);
-      return matchesCategory && matchesSearch;
-    });
-  }, [events, selectedCategory, debouncedSearch]);
-
-  /* ─── Stats ─── */
-  const upcomingCount = events.filter((e) => new Date(e.eventDate) > new Date()).length;
   const hasActiveFilters = selectedCategory !== "ALL" || debouncedSearch !== "";
 
   const clearAllFilters = () => {
@@ -407,7 +423,7 @@ export default function EventsPage() {
     );
     container.querySelectorAll(".scroll-reveal").forEach((el) => observer.observe(el));
     return () => observer.disconnect();
-  }, [filteredEvents]);
+  }, [events]);
 
   /* ─── Modal ─── */
   const openExtendedModal = (event: EventItem) => {
@@ -493,20 +509,7 @@ export default function EventsPage() {
   };
 
   /* ─── Retry handler ─── */
-  const handleRetry = () => {
-    setLoading(true);
-    setFetchError(false);
-    setEvents([]);
-    // Re-fetch
-    fetch("/api/events")
-      .then((res) => res.json())
-      .then((data) => {
-        if (data.events) setEvents(data.events);
-        else setFetchError(true);
-      })
-      .catch(() => setFetchError(true))
-      .finally(() => setLoading(false));
-  };
+  const handleRetry = () => setReloadKey((k) => k + 1);
 
   return (
     <div className="min-h-screen flex flex-col bg-white text-zinc-900 selection:bg-sky-500 selection:text-white">
@@ -525,10 +528,10 @@ export default function EventsPage() {
             </h1>
 
             {/* Stats line */}
-            {!loading && events.length > 0 && (
+            {totals.all > 0 && (
               <p className="font-secondary text-zinc-400 text-xs mt-4 tracking-wide">
-                {events.length} event{events.length !== 1 ? "s" : ""}
-                {upcomingCount > 0 && ` · ${upcomingCount} upcoming`}
+                {totals.all} event{totals.all !== 1 ? "s" : ""}
+                {totals.upcoming > 0 && ` · ${totals.upcoming} upcoming`}
               </p>
             )}
           </div>
@@ -603,7 +606,7 @@ export default function EventsPage() {
                   role="status"
                   aria-live="polite"
                 >
-                  {loading ? "Loading…" : `Showing ${filteredEvents.length} event${filteredEvents.length !== 1 ? "s" : ""}`}
+                  {loading ? "Loading…" : `Showing ${events.length} of ${totals.matching} event${totals.matching !== 1 ? "s" : ""}`}
                 </span>
                 {hasActiveFilters && (
                   <button
@@ -619,7 +622,7 @@ export default function EventsPage() {
             {/* Mobile result count */}
             <div className="flex sm:hidden items-center justify-between">
               <span className="text-xs text-zinc-400 font-secondary" role="status" aria-live="polite">
-                {loading ? "Loading…" : `Showing ${filteredEvents.length} event${filteredEvents.length !== 1 ? "s" : ""}`}
+                {loading ? "Loading…" : `Showing ${events.length} of ${totals.matching} event${totals.matching !== 1 ? "s" : ""}`}
               </span>
               {hasActiveFilters && (
                 <button
@@ -668,7 +671,7 @@ export default function EventsPage() {
           )}
 
           {/* Empty */}
-          {!loading && !fetchError && filteredEvents.length === 0 && (
+          {!loading && !fetchError && events.length === 0 && (
             <div className="rounded-2xl border border-dashed border-zinc-200 bg-zinc-50/50 p-16 text-center">
               <CalendarDays className="h-10 w-10 text-zinc-300 mx-auto mb-3" />
               <h3 className="font-secondary font-bold text-zinc-700 text-lg">No events found</h3>
@@ -689,9 +692,9 @@ export default function EventsPage() {
           )}
 
           {/* Event Grid */}
-          {!loading && !fetchError && filteredEvents.length > 0 && (
+          {!loading && !fetchError && events.length > 0 && (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredEvents.map((event, index) => (
+              {events.map((event, index) => (
                 <EventCard
                   key={event.id}
                   event={event}
@@ -700,6 +703,20 @@ export default function EventsPage() {
                 />
               ))}
 
+            </div>
+          )}
+
+          {!loading && !fetchError && hasMore && (
+            <div className="mt-10 flex justify-center">
+              <button
+                type="button"
+                onClick={loadMore}
+                disabled={loadingMore}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-full bg-zinc-900 text-white font-secondary font-semibold text-sm hover:bg-sky-600 transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500 focus-visible:ring-offset-2"
+              >
+                {loadingMore && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Load more
+              </button>
             </div>
           )}
         </section>
@@ -812,7 +829,7 @@ export default function EventsPage() {
                             : "bg-zinc-100 text-zinc-500 border border-zinc-200"
                         }`}
                       >
-                        {extendedEvent.status === "UPCOMING" ? "Upcoming" : "Completed"}
+                        {extendedEvent.status === "UPCOMING" ? "Upcoming" : extendedEvent.status === "CANCELLED" ? "Cancelled" : "Completed"}
                       </span>
                     )}
                   </div>
@@ -873,7 +890,7 @@ export default function EventsPage() {
                       Volunteers & Participants
                     </h3>
                     <span className="text-xs font-semibold px-2.5 py-0.5 rounded-full bg-sky-50 text-sky-600 border border-sky-100 font-secondary">
-                      {extendedEvent.participantIds?.length || 0} Confirmed
+                      {extendedEvent.participantCount || 0} Confirmed
                     </span>
                   </div>
 
@@ -900,6 +917,10 @@ export default function EventsPage() {
                           <CheckCircle2 className="h-4 w-4 text-emerald-600" />
                           <span>Marked Present</span>
                         </button>
+                      ) : extendedEvent.attendanceMarked || ["COMPLETED", "CANCELLED"].includes(extendedEvent.status) ? (
+                        <p className="rounded-xl border border-zinc-200 bg-zinc-50 px-4 py-2.5 text-center text-sm font-semibold text-zinc-500 font-secondary">
+                          Registration closed
+                        </p>
                       ) : (extendedEvent.requestedParticipantIds || []).includes(session.user.id) ? (
                         <button
                           onClick={() => handleWithdraw(extendedEvent.id)}
@@ -943,7 +964,9 @@ export default function EventsPage() {
                     </div>
                   ) : (
                     <div className="p-4 rounded-xl border border-dashed border-zinc-200 text-center text-xs text-zinc-400 font-secondary">
-                      No participants confirmed for this event yet.
+                      {extendedEvent.participantCount
+                        ? "Log in to see who took part."
+                        : "No participants confirmed for this event yet."}
                     </div>
                   )}
                 </div>
@@ -954,5 +977,13 @@ export default function EventsPage() {
         );
       })()}
     </div>
+  );
+}
+
+export default function EventsPage() {
+  return (
+    <Suspense fallback={<div className="min-h-screen" />}>
+      <EventsContent />
+    </Suspense>
   );
 }

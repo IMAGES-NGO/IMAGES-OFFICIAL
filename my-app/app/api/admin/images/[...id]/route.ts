@@ -38,6 +38,15 @@ export async function DELETE(
         where: { id: fullId },
       });
       if (existingImage) {
+        const inUse = await db.event.count({
+          where: { OR: [{ coverImage: existingImage.url }, { images: { has: existingImage.url } }] },
+        });
+        if (inUse > 0) {
+          return NextResponse.json(
+            { error: `This image is used by ${inUse} event${inUse === 1 ? "" : "s"}. Remove it from them first.` },
+            { status: 409 }
+          );
+        }
         publicId = existingImage.publicId;
         await db.mediaImage.delete({ where: { id: fullId } });
       }

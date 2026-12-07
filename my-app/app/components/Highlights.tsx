@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useRef, useCallback } from "react";
-import Image from "next/image";
+import Image from "@/app/components/SafeImage";
 import Link from "next/link";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 
@@ -21,8 +21,6 @@ export default function Highlights() {
   const [slides, setSlides] = useState<SlideItem[]>([]);
   const [isLoaded, setIsLoaded] = useState(false);
   const [current, setCurrent] = useState(0);
-  const [imageLoaded, setImageLoaded] = useState(false);
-  const [imageError, setImageError] = useState(false);
   const touchStartX = useRef(0);
 
   const hasMultiple = slides.length > 1;
@@ -34,7 +32,7 @@ export default function Highlights() {
 
     async function fetchLatestEvents() {
       try {
-        const res = await fetch("/api/events");
+        const res = await fetch("/api/events?withImages=1&limit=5");
         const data = await res.json();
         if (res.ok && data.events && data.events.length > 0) {
           const eventsWithImages = data.events.filter(
@@ -78,8 +76,10 @@ export default function Highlights() {
       }
     }
 
-    fetchLatestEvents();
-    setIsLoaded(true);
+    // Shown once the request settles, so the section doesn't flash empty first.
+    fetchLatestEvents().finally(() => {
+      if (!ignore) setIsLoaded(true);
+    });
     return () => {
       ignore = true;
     };
@@ -93,12 +93,6 @@ export default function Highlights() {
     }, 4500);
     return () => clearInterval(timer);
   }, [slides.length]);
-
-  /* ─── Reset image states on slide change ─── */
-  useEffect(() => {
-    setImageLoaded(false);
-    setImageError(false);
-  }, [current]);
 
   /* ─── Navigation ─── */
   const previousSlide = useCallback(() => {
@@ -159,6 +153,13 @@ export default function Highlights() {
     elements?.forEach((el) => observer.observe(el));
     return () => observer.disconnect();
   }, [isLoaded, slides.length]);
+
+  // The section renders only after loading, too late for the browser's own jump to #highlights.
+  useEffect(() => {
+    if (isLoaded && window.location.hash === "#highlights") {
+      document.getElementById("highlights")?.scrollIntoView();
+    }
+  }, [isLoaded]);
 
   if (!isLoaded) return null;
 

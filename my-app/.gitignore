@@ -47,3 +47,6 @@ next-env.d.ts
 /public/uploads/*
 !/public/uploads/.gitkeep
 
+
+# local data backups (may contain member data)
+/.data-backups/

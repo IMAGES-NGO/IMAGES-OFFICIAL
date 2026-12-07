@@ -50,7 +50,7 @@ export default function Footer() {
             <Link className="transition-colors hover:text-white" href="/#features">
               About us
             </Link>
-            <Link className="transition-colors hover:text-white" href="/highlights">
+            <Link className="transition-colors hover:text-white" href="/#highlights">
               Highlights
             </Link>
             <Link className="transition-colors hover:text-white" href="/events">

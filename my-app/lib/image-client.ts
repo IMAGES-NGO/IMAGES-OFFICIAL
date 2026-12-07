@@ -10,7 +10,6 @@ export const ALLOWED_IMAGE_TYPES = [
   "image/png",
   "image/webp",
   "image/gif",
-  "image/svg+xml",
 ];
 
 export interface ImageValidationResult {
@@ -30,11 +29,11 @@ export function validateImageFile(
   }
 
   const isImageMime =
-    ALLOWED_IMAGE_TYPES.includes(file.type) || file.type.startsWith("image/");
+    ALLOWED_IMAGE_TYPES.includes(file.type);
   if (!isImageMime) {
     return {
       valid: false,
-      error: `"${file.name}" is not a supported image format. Supported formats: JPG, PNG, WebP, GIF, SVG.`,
+      error: `"${file.name}" is not a supported image format. Supported formats: JPG, PNG, WebP, GIF.`,
     };
   }
 

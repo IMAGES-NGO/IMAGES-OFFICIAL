@@ -1,3 +1,4 @@
+import { effectiveStatus } from "@/lib/event-status";
 import ExcelJS from "exceljs";
 import { db } from "@/lib/db";
 import { getMembers, type Member } from "@/lib/members";
@@ -19,6 +20,17 @@ interface ColumnSpec<T> {
   numFmt?: string;
 }
 
+/** Excel cells hold at most 32,767 characters; longer text makes the file open as corrupt. */
+const EXCEL_CELL_LIMIT = 32767;
+
+function fitCell(value: string | number | Date | null) {
+  if (typeof value !== "string") return value;
+  if (value.startsWith("data:")) {
+    return `(image stored in the database, ${Math.round((value.length * 3) / 4 / 1024)} KB)`;
+  }
+  return value.length > EXCEL_CELL_LIMIT ? `${value.slice(0, EXCEL_CELL_LIMIT - 1)}…` : value;
+}
+
 function addSheet<T>(
   workbook: ExcelJS.Workbook,
   name: string,
@@ -36,7 +48,7 @@ function addSheet<T>(
   header.height = 20;
 
   for (const row of rows) {
-    const added = sheet.addRow(columns.map((c) => c.value(row)));
+    const added = sheet.addRow(columns.map((c) => fitCell(c.value(row))));
     if (highlight?.(row)) {
       added.eachCell({ includeEmpty: true }, (cell) => {
         cell.fill = { type: "pattern", pattern: "solid", fgColor: { argb: ADMIN_FILL } };
@@ -103,7 +115,7 @@ export async function buildDatabaseWorkbook() {
   addSheet(workbook, "Events", events, [
     { header: "Title", width: 32, value: (e) => e.title },
     { header: "Type", width: 16, value: (e) => e.eventType },
-    { header: "Status", width: 12, value: (e) => e.status },
+    { header: "Status", width: 12, value: (e) => effectiveStatus(e) },
     { header: "Date", width: 14, value: (e) => e.eventDate, numFmt: "dd-mmm-yyyy" },
     { header: "Start", width: 10, value: (e) => e.startTime },
     { header: "End", width: 10, value: (e) => e.endTime },

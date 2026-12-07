@@ -10,7 +10,10 @@ import path from "node:path";
 export const dynamic = "force-dynamic";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif", "image/svg+xml"];
+/** Largest image kept inside the database when Cloudinary refuses an upload. */
+const DATABASE_FALLBACK_MAX_BYTES = 1024 * 1024;
+// No SVG: it can carry scripts, and the image optimizer refuses it anyway.
+const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
 export async function GET(request: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -139,7 +142,7 @@ export async function POST(request: NextRequest) {
 
     if (!ALLOWED_MIME_TYPES.includes(file.type)) {
       return NextResponse.json(
-        { error: "Invalid file type. Supported types: JPG, PNG, WEBP, GIF, SVG." },
+        { error: "Invalid file type. Supported types: JPG, PNG, WEBP, GIF." },
         { status: 400 }
       );
     }
@@ -172,6 +175,8 @@ export async function POST(request: NextRequest) {
       height: number;
     } | null = null;
 
+    let cloudinaryError = "Cloudinary is not configured.";
+
     // 1. Primary: Upload to Cloudinary if credentials are configured
     if (hasCredentials) {
       try {
@@ -182,12 +187,36 @@ export async function POST(request: NextRequest) {
           mimeType: file.type,
         });
       } catch (cloudErr) {
-        console.warn("Cloudinary upload rejected or failed, engaging local storage fallback:", cloudErr);
+        console.warn("Cloudinary upload rejected or failed:", cloudErr);
+        const message = cloudErr instanceof Error ? cloudErr.message : "";
+        cloudinaryError = /missing permissions/i.test(message)
+          ? "Cloudinary's API key isn't allowed to upload. Give the key upload rights in the Cloudinary console (Settings, API Keys)."
+          : message || "Cloudinary rejected the upload.";
       }
     }
 
-    // 2. Resilient Fallback: If Cloudinary fails (e.g. 403 Forbidden, expired account, network block),
-    // save locally or as a data URI so admin operations never crash or block
+    let warning: string | undefined;
+
+    // 2. Live site: a server's disk is wiped or never served, so as a stopgap keep small
+    // images inside the database and tell the admin. scripts/migrate-images-to-cloudinary.ts
+    // moves them to Cloudinary once uploads work again.
+    if (!uploadResult && !devFallbacksEnabled) {
+      if (buffer.length > DATABASE_FALLBACK_MAX_BYTES) {
+        return NextResponse.json({ error: `Image upload failed. ${cloudinaryError}` }, { status: 502 });
+      }
+      const ext = file.type.split("/")[1] || "jpg";
+      uploadResult = {
+        secure_url: `data:${file.type};base64,${buffer.toString("base64")}`,
+        public_id: `data_${Date.now()}`,
+        format: ext,
+        bytes: file.size,
+        width: 0,
+        height: 0,
+      };
+      warning = `Saved, but only as a stopgap inside the database. ${cloudinaryError}`;
+    }
+
+    // 3. Development: keep working without Cloudinary
     if (!uploadResult) {
       const parts = file.name.split(".");
       const ext = (parts.length > 1 ? parts.pop() : "png") || "png";
@@ -286,6 +315,7 @@ export async function POST(request: NextRequest) {
         success: true,
         image: { ...savedImage, isFromDatabase },
         databaseConnected: isFromDatabase,
+        warning,
       },
       { status: 201 }
     );

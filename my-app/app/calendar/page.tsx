@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, useEffect, useMemo, useCallback } from "react";
-import Image from "next/image";
+import Image from "@/app/components/SafeImage";
 import {
   ChevronLeft,
   ChevronRight,
@@ -17,7 +17,6 @@ import {
   TreePine,
   Megaphone,
   Footprints,
-  CalendarPlus,
   AlertCircle,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
@@ -38,6 +37,7 @@ interface EventItem {
   eventType: string;
   images: string[];
   participantIds: string[];
+  participantCount?: number;
   participants?: ParticipantUser[];
   eventDate: string;
   location: string;
@@ -92,10 +92,14 @@ function getCalendarDays(year: number, month: number) {
 
   const days: { date: number; month: number; year: number; isCurrentMonth: boolean }[] = [];
 
+  // Date rolls month -1 and 12 over into the neighbouring year.
+  const prev = new Date(year, month - 1, 1);
+  const next = new Date(year, month + 1, 1);
+
   // Previous month trailing days
   for (let i = firstDay - 1; i >= 0; i--) {
     const d = daysInPrevMonth - i;
-    days.push({ date: d, month: month - 1, year: month === 0 ? year - 1 : year, isCurrentMonth: false });
+    days.push({ date: d, month: prev.getMonth(), year: prev.getFullYear(), isCurrentMonth: false });
   }
 
   // Current month
@@ -106,7 +110,7 @@ function getCalendarDays(year: number, month: number) {
   // Next month leading days (fill to 42 = 6 rows)
   const remaining = 42 - days.length;
   for (let d = 1; d <= remaining; d++) {
-    days.push({ date: d, month: month + 1, year: month === 11 ? year + 1 : year, isCurrentMonth: false });
+    days.push({ date: d, month: next.getMonth(), year: next.getFullYear(), isCurrentMonth: false });
   }
 
   return days;
@@ -135,7 +139,8 @@ export default function CalendarPage() {
   const now = new Date();
   const [currentYear, setCurrentYear] = useState(now.getFullYear());
   const [currentMonth, setCurrentMonth] = useState(now.getMonth());
-  const [events, setEvents] = useState<EventItem[]>([]);
+  const [events, setEvents] = useState<EventItem[]>([]);   // weeks on screen
+  const [weekEvents, setWeekEvents] = useState<EventItem[]>([]);
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetchError, setFetchError] = useState(false);
@@ -143,36 +148,54 @@ export default function CalendarPage() {
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [activeImageIndex, setActiveImageIndex] = useState(0);
 
-  /* ─── Fetch events & types ─── */
+  /* ─── Fetch types and this week's events once ─── */
   useEffect(() => {
-    async function loadData() {
-      try {
-        setFetchError(false);
-        const [eventsRes, typesRes] = await Promise.all([
-          fetch("/api/events"),
-          fetch("/api/admin/event-types")
-        ]);
-        
-        if (eventsRes.ok) {
-          const eventsData = await eventsRes.json();
-          setEvents(eventsData.events || []);
-        } else {
-          setFetchError(true);
-        }
+    const today = new Date();
+    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 6);
+    const from = dateKey(today.getFullYear(), today.getMonth(), today.getDate());
+    const to = dateKey(end.getFullYear(), end.getMonth(), end.getDate());
 
-        if (typesRes.ok) {
-          const typesData = await typesRes.json();
-          setEventTypes(Array.isArray(typesData) ? typesData : typesData.eventTypes || []);
+    fetch(`/api/events?from=${from}&to=${to}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => setWeekEvents(data?.events || []))
+      .catch((err) => console.error("Failed to load this week's events:", err));
+
+    fetch("/api/admin/event-types")
+      .then((res) => (res.ok ? res.json() : []))
+      .then((data) => setEventTypes(Array.isArray(data) ? data : data.eventTypes || []))
+      .catch((err) => console.error("Failed to load event types:", err));
+  }, []);
+
+  /* ─── Fetch the events for the month on screen ─── */
+  useEffect(() => {
+    let ignore = false; // a slow earlier month must not overwrite a newer one
+    const days = getCalendarDays(currentYear, currentMonth);
+    const first = days[0];
+    const last = days[days.length - 1];
+    const from = dateKey(first.year, first.month, first.date);
+    const to = dateKey(last.year, last.month, last.date);
+
+    async function loadMonth() {
+      try {
+        const res = await fetch(`/api/events?from=${from}&to=${to}`);
+        if (!res.ok) throw new Error("Request failed");
+        const data = await res.json();
+        if (!ignore) {
+          setEvents(data.events || []);
+          setFetchError(false);
         }
       } catch (err) {
-        console.error("Failed to load data:", err);
-        setFetchError(true);
+        console.error("Failed to load events:", err);
+        if (!ignore) setFetchError(true);
       } finally {
-        setLoading(false);
+        if (!ignore) setLoading(false);
       }
     }
-    loadData();
-  }, []);
+    loadMonth();
+    return () => {
+      ignore = true;
+    };
+  }, [currentYear, currentMonth]);
 
   const dynamicCategories = useMemo(() => {
     return eventTypes
@@ -274,14 +297,14 @@ export default function CalendarPage() {
     const endOfWeek = new Date(today);
     endOfWeek.setDate(endOfWeek.getDate() + 7);
 
-    return events
+    return weekEvents
       .filter((evt) => {
         const d = new Date(evt.eventDate);
         return d >= today && d < endOfWeek;
       })
       .sort((a, b) => new Date(a.eventDate).getTime() - new Date(b.eventDate).getTime())
       .slice(0, 4);
-  }, [events]);
+  }, [weekEvents]);
 
   /* ─── Modal close ─── */
   const closeModal = useCallback(() => {
@@ -377,16 +400,16 @@ export default function CalendarPage() {
                 </div>
 
                 {/* Day headers */}
-                <div className="grid grid-cols-7 border-b border-zinc-200">
+                <div className="grid grid-cols-7 border-b-2 border-zinc-300">
                   {DAY_NAMES.map((day) => (
-                    <div key={day} className="py-2 text-center text-xs font-bold text-zinc-400 uppercase tracking-wider font-secondary">
+                    <div key={day} className="py-2 text-center text-xs font-bold text-zinc-600 uppercase tracking-wider font-secondary">
                       {day}
                     </div>
                   ))}
                 </div>
 
                 {/* Calendar grid */}
-                <div className="grid grid-cols-7 border-l border-zinc-200">
+                <div className="grid grid-cols-7 border-l-2 border-zinc-300">
                   {calendarDays.map((day, idx) => {
                     const key = dateKey(day.year, day.month, day.date);
                     const dayEvents = eventsByDate.get(key) || [];
@@ -400,32 +423,32 @@ export default function CalendarPage() {
                         key={idx}
                         type="button"
                         onClick={() => hasEvents && handleDateClick(key)}
-                        className={`relative border-r border-b border-zinc-200 p-1.5 sm:p-2 min-h-[5rem] sm:min-h-[6.5rem] text-left transition-colors duration-150 ${
+                        className={`relative border-r-2 border-b-2 border-zinc-300 p-1.5 sm:p-2 min-h-[5.5rem] sm:min-h-[7.5rem] text-left transition-colors duration-150 ${
                           day.isCurrentMonth ? "bg-white" : "bg-zinc-50/60"
                         } ${hasEvents ? "cursor-pointer hover:bg-sky-50/40" : "cursor-default"} focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-sky-500`}
-                        aria-label={`${day.date} ${MONTH_NAMES[day.month >= 0 ? day.month % 12 : 11]} ${day.year}${hasEvents ? `, ${dayEvents.length} event${dayEvents.length > 1 ? "s" : ""}` : ""}`}
+                        aria-label={`${day.date} ${MONTH_NAMES[day.month]} ${day.year}${hasEvents ? `, ${dayEvents.length} event${dayEvents.length > 1 ? "s" : ""}` : ""}`}
                       >
                         {/* Date number */}
                         <span
-                          className={`inline-flex items-center justify-center text-xs sm:text-sm font-semibold font-secondary w-6 h-6 sm:w-7 sm:h-7 rounded-full ${
+                          className={`inline-flex items-center justify-center text-sm sm:text-base font-bold font-secondary w-6 h-6 sm:w-7 sm:h-7 rounded-full ${
                             todayMark
                               ? "bg-sky-500 text-white"
                               : day.isCurrentMonth
                               ? "text-zinc-800"
-                              : "text-zinc-300"
+                              : "text-zinc-400"
                           }`}
                         >
                           {day.date}
                         </span>
 
                         {/* Event pills */}
-                        <div className="mt-1 space-y-0.5">
+                        <div className="mt-1 space-y-1">
                           {visiblePills.map((evt) => {
                             const cat = getCategoryStyle(evt.eventType);
                             return (
                               <div
                                 key={evt.id}
-                                className={`${cat.bg} ${cat.color} rounded-md px-1.5 py-0.5 text-[10px] sm:text-[11px] font-semibold font-secondary truncate leading-tight`}
+                                className={`${cat.bg} ${cat.color} rounded-md border-2 border-current px-1.5 py-1 text-[11px] sm:text-xs font-bold font-secondary truncate leading-tight`}
                                 title={evt.title}
                               >
                                 <span className="hidden sm:inline">
@@ -438,7 +461,7 @@ export default function CalendarPage() {
                             );
                           })}
                           {extraCount > 0 && (
-                            <div className="text-[10px] text-zinc-400 font-secondary font-medium pl-0.5">
+                            <div className="text-[11px] text-zinc-600 font-secondary font-bold pl-0.5">
                               +{extraCount} more
                             </div>
                           )}
@@ -506,28 +529,6 @@ export default function CalendarPage() {
                   </div>
                 )}
 
-                {/* CTA Card */}
-                <div className="rounded-2xl bg-zinc-900 p-6 text-white">
-                  <h3 className="font-secondary font-bold text-base mb-1.5">Never miss a date</h3>
-                  <p className="font-secondary text-zinc-400 text-xs leading-relaxed mb-4">
-                    Sync the club calendar to your phone and get reminders before each event.
-                  </p>
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-white text-zinc-900 font-secondary font-semibold text-sm hover:bg-sky-50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500"
-                  >
-                    <CalendarPlus className="h-3.5 w-3.5" />
-                    Add to my calendar
-                  </button>
-                  {/* Category value pills */}
-                  <div className="flex flex-wrap gap-1.5 mt-4">
-                    {["Smart", "Social", "Passion", "Moral", "Mature"].map((tag) => (
-                      <span key={tag} className="px-2.5 py-0.5 rounded-full bg-sky-600/80 text-[10px] font-bold font-secondary uppercase tracking-wider">
-                        {tag}
-                      </span>
-                    ))}
-                  </div>
-                </div>
               </div>
             </div>
           )}
@@ -617,7 +618,7 @@ export default function CalendarPage() {
                       : selectedEvent.status === "ONGOING" ? "bg-sky-50 text-sky-700 border border-sky-100"
                       : "bg-zinc-100 text-zinc-500 border border-zinc-200"
                     }`}>
-                      {selectedEvent.status === "ONGOING" ? "Live" : selectedEvent.status === "UPCOMING" ? "Upcoming" : "Completed"}
+                      {selectedEvent.status === "ONGOING" ? "Live" : selectedEvent.status === "UPCOMING" ? "Upcoming" : selectedEvent.status === "CANCELLED" ? "Cancelled" : "Completed"}
                     </span>
                   </div>
                   <h2 className="font-primary-italic text-xl sm:text-2xl text-zinc-900">
@@ -667,7 +668,7 @@ export default function CalendarPage() {
                 {/* Participants */}
                 <div className="flex items-center gap-2 text-xs text-zinc-400 font-secondary">
                   <Users className="h-3.5 w-3.5" />
-                  <span>{selectedEvent.participantIds?.length || 0} participant{(selectedEvent.participantIds?.length || 0) !== 1 ? "s" : ""} registered</span>
+                  <span>{selectedEvent.participantCount || 0} participant{selectedEvent.participantCount !== 1 ? "s" : ""} registered</span>
                 </div>
               </div>
             </div>
