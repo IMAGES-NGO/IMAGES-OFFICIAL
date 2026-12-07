@@ -3,7 +3,7 @@
 import { useState, useEffect, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter, useParams } from "next/navigation";
-import Image from "next/image";
+import Image from "@/app/components/SafeImage";
 import Link from "next/link";
 import {
   Calendar, Clock, MapPin, Users, Edit2, Trash2, Save,
@@ -62,6 +62,7 @@ export default function AdminManageEventPage() {
   const [allUsers, setAllUsers] = useState<ParticipantUser[]>([]);
   const [eventTypes, setEventTypes] = useState<EventType[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   
   // Edit mode state
   const [isEditing, setIsEditing] = useState(false);
@@ -82,15 +83,20 @@ export default function AdminManageEventPage() {
     }
   }, [authStatus, session, router]);
 
-  const fetchData = async () => {
+  const loadData = async () => {
     if (!eventId) return;
     try {
-      setIsLoading(true);
       const [eventRes, usersRes, eventTypesRes] = await Promise.all([
         fetch(`/api/events/${eventId}`),
         fetch(`/api/admin/users`),
         fetch(`/api/admin/event-types`)
       ]);
+
+      if (!eventRes.ok || !usersRes.ok) {
+        // Without this the page would spin forever on a deleted event.
+        setLoadError(eventRes.status === 404 ? "This event no longer exists." : "Could not load this event. Refresh to try again.");
+        return;
+      }
 
       if (eventRes.ok && usersRes.ok) {
         const eventData = await eventRes.json();
@@ -108,17 +114,31 @@ export default function AdminManageEventPage() {
       }
     } catch (error) {
       console.error("Failed to fetch data:", error);
-    } finally {
-      setIsLoading(false);
+      setLoadError("Could not load this event. Refresh to try again.");
     }
   };
 
+  // Clears the spinner once the requests settle, never synchronously inside the effect.
+  const fetchData = () => loadData().finally(() => setIsLoading(false));
+
   useEffect(() => {
     if (authStatus === "authenticated" && session?.user?.role === "ADMIN") {
-      fetchData();
+      // Called from a promise callback: the lint rule allows state updates there.
+      Promise.resolve().then(fetchData);
     }
   }, [authStatus, session, eventId]);
 
+
+  if (loadError) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-zinc-50 px-4 text-center">
+        <p className="text-sm font-semibold text-zinc-700">{loadError}</p>
+        <Link href="/admin/dashboard" className="text-sm font-semibold text-sky-600 hover:underline">
+          Back to admin dashboard
+        </Link>
+      </div>
+    );
+  }
 
   if (authStatus === "loading" || isLoading || !event) {
     return (
@@ -140,7 +160,8 @@ export default function AdminManageEventPage() {
   const startEditing = () => {
     setEditForm({
       title: event.title,
-      eventType: event.eventType,
+      // Match the stored capitals ("NGO EVENT") to the type's name so the dropdown shows it.
+      eventType: eventTypes.find((t) => t.name.toUpperCase() === event.eventType.toUpperCase())?.name ?? event.eventType,
       status: event.status,
       eventDate: event.eventDate,
       startTime: event.startTime || "",
@@ -190,7 +211,7 @@ export default function AdminManageEventPage() {
   };
 
   const deleteEvent = async () => {
-    if (confirm("Are you sure you want to delete this event? This cannot be undone.")) {
+    if (confirm("Delete this event? Attendance points it gave members will be removed. This cannot be undone.")) {
       try {
         const res = await fetch(`/api/events/${eventId}`, { method: "DELETE" });
         if (res.ok) {
@@ -243,6 +264,7 @@ export default function AdminManageEventPage() {
       }
 
       const uploadData = await uploadRes.json();
+      if (uploadData.warning) toast(uploadData.warning, { icon: "⚠️", duration: 8000 });
       const imageUrl = uploadData.image?.url;
       if (!imageUrl) {
         throw new Error("Server did not return a valid image URL.");
@@ -289,9 +311,12 @@ export default function AdminManageEventPage() {
       });
       if (res.ok) {
         await fetchData();
+      } else {
+        toast.error("Could not remove the image.");
       }
     } catch (error) {
       console.error("Failed to remove image:", error);
+      toast.error("Could not remove the image.");
     }
   };
 
@@ -382,7 +407,7 @@ export default function AdminManageEventPage() {
                   <div className="flex flex-col gap-2.5">
                     <div className="flex items-center gap-2.5 text-sm text-zinc-800 font-medium bg-zinc-50 w-fit px-3 py-1.5 rounded-lg border border-zinc-100">
                       <Calendar className="w-4 h-4 text-sky-500" />
-                      {new Date(event.eventDate).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric' })}
+                      {new Date(event.eventDate).toLocaleDateString(undefined, { weekday: 'short', year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' })}
                     </div>
                     {(event.startTime || event.endTime) && (
                       <div className="flex items-center gap-2.5 text-sm text-zinc-600 bg-zinc-50 w-fit px-3 py-1.5 rounded-lg border border-zinc-100">
@@ -418,6 +443,9 @@ export default function AdminManageEventPage() {
                       {eventTypes.length === 0 && (
                         <option value="COMMUNITY">Community Drive</option>
                       )}
+                      {editForm.eventType && !eventTypes.some((t) => t.name === editForm.eventType) && (
+                        <option value={editForm.eventType}>{editForm.eventType}</option>
+                      )}
                     </select>
                   </div>
                   <div>
@@ -443,11 +471,11 @@ export default function AdminManageEventPage() {
                 <div className="grid grid-cols-2 gap-4">
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 mb-1.5">Start Time</label>
-                    <input type="time" name="startTime" value={editForm.startTime || ""} onChange={handleEditChange} className="w-full px-3.5 py-2 border border-zinc-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition-all bg-white" />
+                    <input type="text" placeholder="e.g. 10:00 AM" name="startTime" value={editForm.startTime || ""} onChange={handleEditChange} className="w-full px-3.5 py-2 border border-zinc-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition-all bg-white" />
                   </div>
                   <div>
                     <label className="block text-xs font-semibold text-zinc-700 mb-1.5">End Time</label>
-                    <input type="time" name="endTime" value={editForm.endTime || ""} onChange={handleEditChange} className="w-full px-3.5 py-2 border border-zinc-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition-all bg-white" />
+                    <input type="text" placeholder="e.g. 02:00 PM" name="endTime" value={editForm.endTime || ""} onChange={handleEditChange} className="w-full px-3.5 py-2 border border-zinc-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-sky-500/20 focus:border-sky-500 transition-all bg-white" />
                   </div>
                 </div>
                 <div>
@@ -486,7 +514,7 @@ export default function AdminManageEventPage() {
                 </button>
                 <input 
                   type="file" ref={coverFileInputRef} onChange={(e) => handleImageUpload(e, true)}
-                  className="hidden" accept="image/*"
+                  className="hidden" accept="image/jpeg,image/png,image/webp,image/gif"
                 />
               </div>
               
@@ -523,7 +551,7 @@ export default function AdminManageEventPage() {
                 </button>
                 <input 
                   type="file" ref={galleryFileInputRef} onChange={(e) => handleImageUpload(e, false)}
-                  className="hidden" accept="image/*" multiple={false}
+                  className="hidden" accept="image/jpeg,image/png,image/webp,image/gif" multiple={false}
                 />
               </div>
               

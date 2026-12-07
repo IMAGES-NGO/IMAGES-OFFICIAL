@@ -1,9 +1,10 @@
 "use client";
 
+import { todayInIndia } from "@/lib/event-status";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
-import Image from "next/image";
+import Image from "@/app/components/SafeImage";
 import Link from "next/link";
 import toast from "react-hot-toast";
 import {
@@ -76,7 +77,7 @@ interface EventItem {
 
 
 
-const EVENT_STATUSES = ["ALL", "UPCOMING", "ONGOING", "COMPLETED"];
+const EVENT_STATUSES = ["ALL", "UPCOMING", "ONGOING", "COMPLETED", "CANCELLED"];
 
 export default function AdminDashboardPage() {
   const { data: session, status: authStatus } = useSession();
@@ -177,7 +178,8 @@ export default function AdminDashboardPage() {
 
   const handleAddEventType = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newTypeName || !newTypePoints) return;
+    // 0 is a valid number of points.
+    if (!newTypeName.trim() || newTypePoints === "") return;
     try {
       const res = await fetch("/api/admin/event-types", {
         method: "POST",
@@ -188,6 +190,9 @@ export default function AdminDashboardPage() {
         setNewTypeName("");
         setNewTypePoints("");
         loadEventTypes();
+      } else {
+        const json = await res.json().catch(() => ({}));
+        toast.error(json.error || "Could not add event type");
       }
     } catch (err) {
       toast.error("Error adding event type");
@@ -195,7 +200,7 @@ export default function AdminDashboardPage() {
   };
 
   const handleUpdateEventType = async (id: string) => {
-    if (!editTypePoints) return;
+    if (editTypePoints === "") return;
     try {
       const res = await fetch(`/api/admin/event-types/${id}`, {
         method: "PUT",
@@ -205,6 +210,9 @@ export default function AdminDashboardPage() {
       if (res.ok) {
         setEditingTypeId(null);
         loadEventTypes();
+      } else {
+        const json = await res.json().catch(() => ({}));
+        toast.error(json.error || "Could not update event type");
       }
     } catch (err) {
       toast.error("Error updating event type");
@@ -307,7 +315,7 @@ export default function AdminDashboardPage() {
     setFormDescription("");
     setFormEventType(eventTypes.length > 0 ? eventTypes[0].name : "COMMUNITY");
     setFormStatus("UPCOMING");
-    setFormDate(new Date().toISOString().split("T")[0]);
+    setFormDate(todayInIndia());
     setFormStartTime("");
     setFormEndTime("");
     setFormLocation("");
@@ -392,6 +400,7 @@ export default function AdminDashboardPage() {
         }
 
         const data = await res.json();
+        if (data.warning) toast(data.warning, { icon: "⚠️", duration: 8000 });
         if (data.image?.url) {
           setFormImages((prev) => [...prev, data.image.url]);
           successCount++;
@@ -499,6 +508,7 @@ export default function AdminDashboardPage() {
       }
 
       const data = await res.json();
+      if (data.warning) toast(data.warning, { icon: "⚠️", duration: 8000 });
       if (data.image?.url) {
         setFormCoverImage(data.image.url);
         toast.success("Cover photo uploaded successfully!");
@@ -615,7 +625,7 @@ export default function AdminDashboardPage() {
 
   // Delete Event
   const handleDeleteEvent = async (id: string, title: string) => {
-    if (!confirm(`Are you sure you want to delete event "${title}"?`)) return;
+    if (!confirm(`Delete event "${title}"? Attendance points it gave members will be removed. This cannot be undone.`)) return;
 
     setDeletingId(id);
     try {
@@ -635,7 +645,8 @@ export default function AdminDashboardPage() {
 
   // Filtered Events
   const filteredEvents = events.filter((e) => {
-    const matchesType = selectedType === "ALL" || e.eventType.toUpperCase() === selectedType;
+    // Events store the type in capitals; the filter lists type names as written.
+    const matchesType = selectedType === "ALL" || e.eventType.toUpperCase() === selectedType.toUpperCase();
     const matchesStatus =
       selectedStatus === "ALL" || e.status.toUpperCase() === selectedStatus;
     const matchesSearch =
@@ -644,6 +655,9 @@ export default function AdminDashboardPage() {
       e.location.toLowerCase().includes(searchQuery.toLowerCase());
     return matchesType && matchesStatus && matchesSearch;
   });
+
+  // Only approved members can receive points, so only they are offered.
+  const approvedUsers = users.filter((u) => u.status === "APPROVED");
 
   // Metrics
   const totalEvents = events.length;
@@ -800,11 +814,11 @@ export default function AdminDashboardPage() {
                               headers: { "Content-Type": "application/json" },
                               body: JSON.stringify({ userId: pendingUser.id }),
                             });
-                            if (!res.ok) throw new Error("Failed to approve");
-                            setUsers(users.map(u => u.id === pendingUser.id ? { ...u, status: "APPROVED" } : u));
+                            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Approval failed");
+                            setUsers((list) => list.map(u => u.id === pendingUser.id ? { ...u, status: "APPROVED" } : u));
                             toast.success("User approved");
                           } catch (err) {
-                            toast.error("Approval failed");
+                            toast.error(err instanceof Error ? err.message : "Approval failed");
                           }
                         }}
                         className="rounded-lg bg-emerald-600 px-4 py-2 text-xs font-semibold text-white hover:bg-emerald-700 transition shadow-xs"
@@ -820,11 +834,11 @@ export default function AdminDashboardPage() {
                               headers: { "Content-Type": "application/json" },
                               body: JSON.stringify({ userId: pendingUser.id }),
                             });
-                            if (!res.ok) throw new Error("Failed to reject");
-                            setUsers(users.map(u => u.id === pendingUser.id ? { ...u, status: "REJECTED" } : u));
+                            if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Rejection failed");
+                            setUsers((list) => list.map(u => u.id === pendingUser.id ? { ...u, status: "REJECTED" } : u));
                             toast.success("User request rejected");
                           } catch (err) {
-                            toast.error("Rejection failed");
+                            toast.error(err instanceof Error ? err.message : "Rejection failed");
                           }
                         }}
                         className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-700 transition shadow-xs"
@@ -956,6 +970,7 @@ export default function AdminDashboardPage() {
                               month: "short",
                               day: "numeric",
                               year: "numeric",
+                              timeZone: "UTC",
                             })}
                           </span>
                         </div>
@@ -1017,7 +1032,7 @@ export default function AdminDashboardPage() {
                 </div>
                 <div className="w-full sm:w-32">
                   <label className="block text-xs font-bold text-zinc-700 mb-1">Points</label>
-                  <input type="number" required value={newTypePoints} onChange={(e) => setNewTypePoints(e.target.value ? Number(e.target.value) : "")} placeholder="10" className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-sky-500" />
+                  <input type="number" min={0} step={1} required value={newTypePoints} onChange={(e) => setNewTypePoints(e.target.value ? Number(e.target.value) : "")} placeholder="10" className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none focus:border-sky-500" />
                 </div>
                 <div className="flex items-end">
                   <button type="submit" className="w-full sm:w-auto flex items-center justify-center gap-2 rounded-xl bg-black px-4 py-2 text-sm font-semibold text-white shadow-md hover:bg-zinc-800 transition">
@@ -1033,7 +1048,7 @@ export default function AdminDashboardPage() {
                       <div className="font-bold text-zinc-900">{type.name}</div>
                       {editingTypeId === type.id ? (
                         <div className="flex items-center gap-2 mt-2">
-                          <input type="number" value={editTypePoints} onChange={(e) => setEditTypePoints(e.target.value ? Number(e.target.value) : "")} className="w-24 rounded-lg border border-zinc-200 px-2 py-1 text-sm outline-none focus:border-sky-500" />
+                          <input type="number" min={0} step={1} value={editTypePoints} onChange={(e) => setEditTypePoints(e.target.value ? Number(e.target.value) : "")} className="w-24 rounded-lg border border-zinc-200 px-2 py-1 text-sm outline-none focus:border-sky-500" />
                           <button onClick={() => handleUpdateEventType(type.id)} className="text-xs bg-sky-500 text-white px-3 py-1.5 rounded-lg font-semibold hover:bg-sky-600 transition">Save</button>
                           <button onClick={() => setEditingTypeId(null)} className="text-xs bg-zinc-200 text-zinc-700 px-3 py-1.5 rounded-lg font-semibold hover:bg-zinc-300 transition">Cancel</button>
                         </div>
@@ -1088,15 +1103,15 @@ export default function AdminDashboardPage() {
                   <div className="flex items-center justify-between mb-3">
                     <label className="block text-xs font-bold text-zinc-700">Select Users ({selectedUsers.size} selected)</label>
                     <button type="button" onClick={() => {
-                      if (selectedUsers.size === users.length) setSelectedUsers(new Set());
-                      else setSelectedUsers(new Set(users.map(u => u.id)));
+                      if (selectedUsers.size === approvedUsers.length) setSelectedUsers(new Set());
+                      else setSelectedUsers(new Set(approvedUsers.map(u => u.id)));
                     }} className="text-xs font-semibold text-sky-600 hover:text-sky-700 transition">
-                      {selectedUsers.size === users.length ? "Deselect All" : "Select All"}
+                      {selectedUsers.size === approvedUsers.length ? "Deselect All" : "Select All"}
                     </button>
                   </div>
                   
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[400px] overflow-y-auto p-1">
-                    {users.map(user => (
+                    {approvedUsers.map(user => (
                       <label key={user.id} className={`flex items-start gap-3 p-3 rounded-xl border cursor-pointer transition-colors ${selectedUsers.has(user.id) ? "border-sky-500 bg-sky-50 shadow-sm" : "border-zinc-200 hover:border-zinc-300"}`}>
                         <input type="checkbox" className="mt-1 text-sky-500 focus:ring-sky-500 rounded" checked={selectedUsers.has(user.id)} onChange={(e) => {
                           const newSet = new Set(selectedUsers);
@@ -1110,8 +1125,8 @@ export default function AdminDashboardPage() {
                         </div>
                       </label>
                     ))}
-                    {users.length === 0 && (
-                      <div className="col-span-full text-center py-8 text-zinc-500 text-sm">No users found.</div>
+                    {approvedUsers.length === 0 && (
+                      <div className="col-span-full text-center py-8 text-zinc-500 text-sm">No approved members yet.</div>
                     )}
                   </div>
                 </div>
@@ -1428,7 +1443,7 @@ export default function AdminDashboardPage() {
                           ref={fileInputRef}
                           type="file"
                           multiple
-                          accept="image/jpeg,image/png,image/webp,image/gif,image/svg+xml"
+                          accept="image/jpeg,image/png,image/webp,image/gif"
                           className="hidden"
                           onChange={(e) => handleImageFileChange(e.target.files)}
                         />

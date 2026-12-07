@@ -23,6 +23,10 @@ interface ProfileData {
   stats: { eventsAttended: number; totalEarned: number; totalDeducted: number };
 }
 
+/** Event dates are stored as midnight UTC, so read them in UTC or they shift a day west of UTC. */
+const formatDay = (value: string) =>
+  new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric", timeZone: "UTC" });
+
 const formatDate = (value: string) =>
   new Date(value).toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
 
@@ -145,7 +149,7 @@ export default function ProfileView({ userId, viewedByAdmin = false }: { userId?
                       <MapPin className="h-3 w-3" aria-hidden="true" /> {event.location} · {event.eventType}
                     </p>
                   </div>
-                  <span className="text-sm text-zinc-500 whitespace-nowrap">{formatDate(event.eventDate)}</span>
+                  <span className="text-sm text-zinc-500 whitespace-nowrap">{formatDay(event.eventDate)}</span>
                 </li>
               ))}
             </ul>

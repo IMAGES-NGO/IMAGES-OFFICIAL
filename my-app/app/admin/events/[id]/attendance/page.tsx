@@ -24,6 +24,7 @@ interface User {
   id: string;
   username: string;
   email: string;
+  status?: string;
 }
 
 export default function AttendancePage() {
@@ -35,6 +36,7 @@ export default function AttendancePage() {
   const [event, setEvent] = useState<EventItem | null>(null);
   const [allUsers, setAllUsers] = useState<User[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const [selectedParticipants, setSelectedParticipants] = useState<Set<string>>(new Set());
   const [isConfirmingAttendance, setIsConfirmingAttendance] = useState(false);
@@ -48,14 +50,19 @@ export default function AttendancePage() {
     }
   }, [authStatus, session, router]);
 
-  const fetchData = async () => {
+  const loadData = async () => {
     if (!eventId) return;
     try {
-      setIsLoading(true);
       const [eventRes, usersRes] = await Promise.all([
         fetch(`/api/events/${eventId}`),
         fetch(`/api/admin/users`)
       ]);
+
+      if (!eventRes.ok || !usersRes.ok) {
+        // Without this the page would spin forever on a deleted event.
+        setLoadError(eventRes.status === 404 ? "This event no longer exists." : "Could not load this event. Refresh to try again.");
+        return;
+      }
 
       if (eventRes.ok && usersRes.ok) {
         const eventData = await eventRes.json();
@@ -76,14 +83,17 @@ export default function AttendancePage() {
       }
     } catch (error) {
       console.error("Failed to load data:", error);
-    } finally {
-      setIsLoading(false);
+      setLoadError("Could not load this event. Refresh to try again.");
     }
   };
 
+  // Clears the spinner once the requests settle, never synchronously inside the effect.
+  const fetchData = () => loadData().finally(() => setIsLoading(false));
+
   useEffect(() => {
     if (authStatus === "authenticated" && session?.user?.role === "ADMIN") {
-      fetchData();
+      // Called from a promise callback: the lint rule allows state updates there.
+      Promise.resolve().then(fetchData);
     }
   }, [eventId, authStatus, session]);
 
@@ -127,11 +137,17 @@ export default function AttendancePage() {
           attendanceMarked: true
         }),
       });
+      const json = await res.json().catch(() => ({}));
       if (res.ok) {
+        // The server only marks approved members, so say if anyone was left out.
+        const skipped = selectedParticipants.size - (json.event?.participantIds?.length ?? selectedParticipants.size);
         await fetchData();
         toast.success("Attendance has been successfully saved. Points have been updated.");
+        if (skipped > 0) {
+          toast.error(`${skipped} ${skipped === 1 ? "person was" : "people were"} not marked because their account isn't approved.`);
+        }
       } else {
-        toast.error("Failed to save attendance.");
+        toast.error(json.error || "Failed to save attendance.");
       }
     } catch (error) {
       console.error("Failed to confirm attendance:", error);
@@ -163,10 +179,22 @@ export default function AttendancePage() {
     if (!searchQuery.trim()) return [];
     const q = searchQuery.toLowerCase();
     return allUsers.filter(u => 
+      u.status === "APPROVED" &&
       !baseUserIds.includes(u.id) && 
       (u.username.toLowerCase().includes(q) || u.email?.toLowerCase().includes(q))
     ).slice(0, 5); // top 5 matches
   }, [allUsers, searchQuery, baseUserIds]);
+
+  if (loadError) {
+    return (
+      <div className="flex h-screen flex-col items-center justify-center gap-3 bg-zinc-50 px-4 text-center">
+        <p className="text-sm font-semibold text-zinc-700">{loadError}</p>
+        <Link href="/admin/dashboard" className="text-sm font-semibold text-sky-600 hover:underline">
+          Back to admin dashboard
+        </Link>
+      </div>
+    );
+  }
 
   if (authStatus === "loading" || isLoading || !event) {
     return (
@@ -262,6 +290,7 @@ export default function AttendancePage() {
                         <div className="text-sm font-bold text-zinc-900 truncate">{user.username}</div>
                         <div className="text-[11px] text-zinc-500 font-medium truncate">
                           {event.requestedParticipantIds?.includes(user.id) ? "Requested" : "Manually Added"}
+                          {"status" in user && user.status && user.status !== "APPROVED" && " · account not approved"}
                         </div>
                       </div>
                     </div>
