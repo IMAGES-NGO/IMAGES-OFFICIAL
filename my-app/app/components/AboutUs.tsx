@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef } from "react";
+import DeveloperTeam from "./DeveloperTeam";
 import { HeartHandshake, Megaphone, BriefcaseBusiness, Sparkles } from "lucide-react";
 
 const FEATURES = [
@@ -140,6 +141,7 @@ export default function AboutUs() {
           ))}
         </div>
       </div>
+      <DeveloperTeam />
     </section>
   );
 }
