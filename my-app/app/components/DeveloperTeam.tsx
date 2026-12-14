@@ -5,10 +5,10 @@ import { useState } from "react";
 import { Code2, GitBranch, Terminal } from "lucide-react";
 
 const developers = [
-  { name: "Kanavpreet Singh", role: "Main lead", photo: "placeholder_1.jpg" },
+  { name: "Kanavpreet Singh", role: "Main lead", photo: "Kanavpreet_Singh.png" },
   { name: "Aryan Vasudev", role: "Developer", photo: "Aryan_Vasudev.jpeg" },
-  { name: "Money Kumar", role: "Developer", photo: "placeholder_2.jpg" },
-  { name: "Rahul Patra", role: "Developer", photo: "placeholder_1.jpg" },
+  { name: "Money Kumar", role: "Developer", photo: "Money_Kumar.png" },
+  { name: "Rahul Patra", role: "Developer", photo: "Rahul_Patra.png" },
   { name: "Mithas Janbade", role: "Developer", photo: "Mithas_Janbade.jpeg" },
 ];
 const mentions = [
