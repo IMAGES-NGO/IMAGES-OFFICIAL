@@ -8,6 +8,8 @@ import path from "node:path";
 
 export const dynamic = "force-dynamic";
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string | string[] }> }
@@ -31,12 +33,23 @@ export async function DELETE(
     const { id } = await params;
     const fullId = Array.isArray(id) ? id.join("/") : id;
     let publicId = fullId;
+    let existingImageId: string | null = null;
 
-    // Check if database has record (if fullId is a UUID from DB)
-    try {
-      const existingImage = await db.mediaImage.findUnique({
-        where: { id: fullId },
-      });
+    // Look up database record first when DATABASE_URL is configured.
+    if (process.env.DATABASE_URL?.trim()) {
+      let existingImage;
+      try {
+        existingImage = await db.mediaImage.findUnique({
+          where: { id: fullId },
+        });
+      } catch (dbErr) {
+        console.error("Database image lookup failed:", dbErr);
+        return NextResponse.json(
+          { error: "Failed to look up image. Please try again." },
+          { status: 500 }
+        );
+      }
+
       if (existingImage) {
         const inUse = await db.event.count({
           where: { OR: [{ coverImage: existingImage.url }, { images: { has: existingImage.url } }] },
@@ -48,28 +61,50 @@ export async function DELETE(
           );
         }
         publicId = existingImage.publicId;
-        await db.mediaImage.delete({ where: { id: fullId } });
+        existingImageId = existingImage.id;
+      } else if (UUID_REGEX.test(fullId)) {
+        // Avoid forwarding a missing database UUID as a Cloudinary public ID.
+        return NextResponse.json({ error: "Image not found." }, { status: 404 });
       }
-    } catch (dbErr) {
-      console.warn("Database lookup skipped or failed:", dbErr);
     }
 
-    // If it's a local file asset, delete from public/uploads
+    // Delete backing asset before removing the DB record so failures leave state retryable.
     if (publicId.startsWith("local_")) {
       try {
-        const fileName = publicId.replace("local_", "");
+        const fileName = path.basename(publicId.replace("local_", ""));
         const filePath = path.join(process.cwd(), "public", "uploads", fileName);
         await fs.unlink(filePath);
       } catch (fsErr) {
-        console.warn("Could not delete local file:", fsErr);
+        const code = (fsErr as NodeJS.ErrnoException)?.code;
+        if (code !== "ENOENT") {
+          console.error("Failed to delete local image file:", fsErr);
+          return NextResponse.json(
+            { error: "Failed to delete local image file." },
+            { status: 500 }
+          );
+        }
       }
     } else if (!publicId.startsWith("data_")) {
-      // Cloudinary deletion
       try {
-        await deleteFromCloudinary(publicId);
+        const result = (await deleteFromCloudinary(publicId)) as { result?: string } | undefined;
+        if (result?.result && result.result !== "ok" && result.result !== "not found") {
+          console.error("Unexpected Cloudinary delete response:", result);
+          return NextResponse.json(
+            { error: "Failed to delete image from Cloudinary." },
+            { status: 502 }
+          );
+        }
       } catch (cloudinaryError) {
-        console.warn("Cloudinary delete warning:", cloudinaryError);
+        console.error("Cloudinary delete failed:", cloudinaryError);
+        return NextResponse.json(
+          { error: "Failed to delete image from Cloudinary. Please try again." },
+          { status: 502 }
+        );
       }
+    }
+
+    if (existingImageId) {
+      await db.mediaImage.delete({ where: { id: existingImageId } });
     }
 
     return NextResponse.json({ success: true, message: "Image deleted successfully." });
