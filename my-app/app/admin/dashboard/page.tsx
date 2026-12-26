@@ -1413,7 +1413,7 @@ export default function AdminDashboardPage() {
                             </div>
                           )}
                           <div className="text-xs font-bold text-amber-900">{isUploadingCoverImage ? "Uploading Cover..." : "Click to upload cover photo"}</div>
-                          {!isUploadingCoverImage && <p className="text-[10px] text-amber-600 mt-0.5">JPG, PNG, WebP (up to 5MB, auto-compressed for web)</p>}
+                          {!isUploadingCoverImage && <p className="text-[10px] text-amber-600 mt-0.5">JPG, PNG, WebP, GIF (up to 5MB, auto-compressed for web)</p>}
                         </div>
                       )}
                     </div>
@@ -1458,7 +1458,7 @@ export default function AdminDashboardPage() {
                           {isUploadingImage ? "Uploading..." : "Click to add event photos"}
                         </div>
                         <p className="text-[10px] text-zinc-500 mt-0.5">
-                          Supports JPG, PNG, WebP (up to 5MB each, auto-compressed for web)
+                          Supports JPG, PNG, WebP, GIF (up to 5MB each, auto-compressed for web)
                         </p>
                       </div>
 
