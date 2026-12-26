@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo, useCallback } from "react";
 import Image from "@/app/components/SafeImage";
+import { getEventPhotos } from "@/lib/event-images";
 import {
   ChevronLeft,
   ChevronRight,
@@ -35,6 +36,7 @@ interface EventItem {
   title: string;
   description: string;
   eventType: string;
+  coverImage?: string | null;
   images: string[];
   participantIds: string[];
   participantCount?: number;
@@ -558,34 +560,36 @@ export default function CalendarPage() {
 
             <div className="overflow-y-auto flex-1">
               {/* Image */}
-              {selectedEvent.images && selectedEvent.images.length > 0 && (
+              {(() => {
+                const modalImages = getEventPhotos(selectedEvent);
+                return modalImages.length > 0 && (
                 <div className="relative aspect-[16/9] w-full bg-zinc-900">
                   <Image
-                    src={selectedEvent.images[activeImageIndex]}
+                    src={modalImages[activeImageIndex] || modalImages[0]}
                     alt={selectedEvent.title}
                     fill
                     priority
                     sizes="(max-width: 768px) 100vw, 672px"
                     className="object-cover"
                   />
-                  {selectedEvent.images.length > 1 && (
+                  {modalImages.length > 1 && (
                     <>
                       <button
-                        onClick={() => setActiveImageIndex((prev) => prev === 0 ? selectedEvent.images.length - 1 : prev - 1)}
+                        onClick={() => setActiveImageIndex((prev) => prev === 0 ? modalImages.length - 1 : prev - 1)}
                         aria-label="Previous photo"
                         className="absolute left-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-white hover:bg-white/30 transition"
                       >
                         <ChevronLeft className="h-4 w-4" />
                       </button>
                       <button
-                        onClick={() => setActiveImageIndex((prev) => prev === selectedEvent.images.length - 1 ? 0 : prev + 1)}
+                        onClick={() => setActiveImageIndex((prev) => prev === modalImages.length - 1 ? 0 : prev + 1)}
                         aria-label="Next photo"
                         className="absolute right-3 top-1/2 -translate-y-1/2 p-2 rounded-full bg-white/15 backdrop-blur-md border border-white/20 text-white hover:bg-white/30 transition"
                       >
                         <ChevronRight className="h-4 w-4" />
                       </button>
                       <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5">
-                        {selectedEvent.images.map((_, idx) => (
+                        {modalImages.map((_, idx) => (
                           <button
                             key={idx}
                             onClick={() => setActiveImageIndex(idx)}
@@ -599,7 +603,8 @@ export default function CalendarPage() {
                     </>
                   )}
                 </div>
-              )}
+                );
+              })()}
 
               {/* Content */}
               <div className="p-6 space-y-5">
