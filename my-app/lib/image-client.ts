@@ -57,7 +57,7 @@ export function validateImageFile(
 export async function compressImageIfNeeded(
   file: File,
   maxDimension = 1920,
-  maxTargetBytes = 2 * 1024 * 1024,
+  maxTargetBytes = 1024 * 1024,
   quality = 0.82
 ): Promise<File> {
   // Only compress in browser environment

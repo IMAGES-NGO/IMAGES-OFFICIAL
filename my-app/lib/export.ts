@@ -1,4 +1,5 @@
 import { effectiveStatus } from "@/lib/event-status";
+import { getEventPhotos } from "@/lib/event-images";
 import ExcelJS from "exceljs";
 import { db } from "@/lib/db";
 import { getMembers, type Member } from "@/lib/members";
@@ -126,7 +127,7 @@ export async function buildDatabaseWorkbook() {
     { header: "Attendance Marked", width: 18, value: (e) => (e.attendanceMarked ? "Yes" : "No") },
     { header: "Description", width: 50, value: (e) => e.description },
     { header: "Cover Image", width: 40, value: (e) => e.coverImage },
-    { header: "Image Count", width: 12, value: (e) => e.images.length },
+    { header: "Image Count", width: 12, value: (e) => getEventPhotos(e).length },
     { header: "Created", width: 14, value: (e) => e.createdAt, numFmt: "dd-mmm-yyyy" },
     { header: "Event ID", width: 38, value: (e) => e.id },
   ]);

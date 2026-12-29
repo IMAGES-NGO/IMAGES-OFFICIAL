@@ -1,6 +1,7 @@
 "use client";
 
 import { todayInIndia } from "@/lib/event-status";
+import { getEventPhotos } from "@/lib/event-images";
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
@@ -913,16 +914,18 @@ export default function AdminDashboardPage() {
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-              {filteredEvents.map((evt) => (
+              {filteredEvents.map((evt) => {
+                const photos = getEventPhotos(evt);
+                return (
                 <div
                   key={evt.id}
                   className="group flex flex-col rounded-3xl border border-zinc-200/90 bg-white overflow-hidden shadow-xs hover:shadow-lg transition-all duration-300 hover:-translate-y-0.5"
                 >
                   {/* Event Banner */}
                   <div className="relative aspect-[16/10] w-full bg-zinc-100 overflow-hidden">
-                    {evt.coverImage || (evt.images && evt.images.length > 0) ? (
+                    {photos.length > 0 ? (
                       <Image
-                        src={evt.coverImage || evt.images[0]}
+                        src={photos[0]}
                         alt={evt.title}
                         fill
                         sizes="(max-width: 768px) 100vw, 400px"
@@ -941,9 +944,9 @@ export default function AdminDashboardPage() {
                       </span>
                     </div>
 
-                    {evt.images && evt.images.length > 1 && (
+                    {photos.length > 1 && (
                       <span className="absolute bottom-3 right-3 rounded-full bg-black/70 backdrop-blur-md px-2.5 py-0.5 text-[10px] font-medium text-white">
-                        📷 {evt.images.length} photos
+                        📷 {photos.length} photos
                       </span>
                     )}
                   </div>
@@ -1013,7 +1016,8 @@ export default function AdminDashboardPage() {
                     </div>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>
