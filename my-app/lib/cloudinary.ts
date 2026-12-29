@@ -17,7 +17,6 @@ export function configureCloudinary() {
       apiSecret = apiSecret || match[2];
       cloudName = cloudName || match[3].split(/[/?#]/)[0];
     }
-    process.env.CLOUDINARY_URL = rawUrl;
   }
 
   cloudinary.config({
@@ -89,16 +88,28 @@ export async function uploadToCloudinary(
       height: result.height,
     };
   } catch (error: unknown) {
-    const errObj = error as { message?: string; error?: { message?: string }; http_code?: number };
+    const errObj = error as { name?: string; message?: string; error?: { message?: string }; http_code?: number };
     const errMsg = String(errObj?.error?.message || errObj?.message || error);
+    const httpCode = errObj?.http_code;
+    const isAuthOrPermissionError =
+      httpCode === 401 ||
+      httpCode === 403 ||
+      /missing permissions|invalid.*(api[_ ]?key|signature|credentials)|unauthorized|forbidden/i.test(errMsg);
 
-    // If Cloudinary rejected due to 403 Forbidden, permission, or metadata restrictions, retry with barebones parameters
-    if (errMsg.includes("403") || errMsg.includes("Forbidden") || errMsg.includes("context") || errMsg.includes("folder")) {
+    // Retry only metadata/parameter rejections (not auth/permission errors, which always fail again).
+    const isMetadataError = !isAuthOrPermissionError && /\b(context|tags|folder)\b/i.test(errMsg);
+    if (isMetadataError) {
+      const retryOptions: { resource_type: "image"; folder?: string } = { resource_type: "image" };
+      if (!/\bfolder\b/i.test(errMsg)) {
+        retryOptions.folder = options?.folder || "ngo_images";
+      }
       try {
-        console.warn("Retrying Cloudinary upload with minimal parameters due to permission error:", errMsg);
-        const retryResult: UploadApiResponse = await cloudinary.uploader.upload(dataUri, {
-          resource_type: "image",
+        console.warn("Retrying Cloudinary upload with minimal parameters:", {
+          name: errObj?.name,
+          http_code: httpCode,
+          message: errMsg,
         });
+        const retryResult: UploadApiResponse = await cloudinary.uploader.upload(dataUri, retryOptions);
 
         if (retryResult && retryResult.secure_url) {
           return {
@@ -111,11 +122,20 @@ export async function uploadToCloudinary(
           };
         }
       } catch (retryError) {
-        console.warn("Cloudinary minimal retry also failed:", retryError);
+        const retryErr = retryError as { name?: string; message?: string; error?: { message?: string }; http_code?: number };
+        console.warn("Cloudinary minimal retry also failed:", {
+          name: retryErr?.name,
+          http_code: retryErr?.http_code,
+          message: String(retryErr?.error?.message || retryErr?.message || retryError),
+        });
       }
     }
 
-    console.error("Cloudinary upload error details:", error);
+    console.error("Cloudinary upload error details:", {
+      name: errObj?.name,
+      http_code: httpCode,
+      message: errMsg,
+    });
     const specificMessage =
       errObj?.error?.message || errObj?.message || "Failed to upload image to Cloudinary";
     throw new Error(specificMessage);
