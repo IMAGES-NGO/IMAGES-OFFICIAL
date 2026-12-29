@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { db } from "@/lib/db";
-import { uploadToCloudinary } from "@/lib/cloudinary";
+import { configureCloudinary, uploadToCloudinary } from "@/lib/cloudinary";
 import { devFallbacksEnabled } from "@/lib/dev-fallback";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -10,8 +10,8 @@ import path from "node:path";
 export const dynamic = "force-dynamic";
 
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10MB
-/** Largest image kept inside the database when Cloudinary refuses an upload. */
-const DATABASE_FALLBACK_MAX_BYTES = 1024 * 1024;
+/** Largest data URI string kept inside the database when Cloudinary refuses an upload (matches events API 1MB string guard). */
+const DATABASE_FALLBACK_MAX_CHARS = 1024 * 1024;
 // No SVG: it can carry scripts, and the image optimizer refuses it anyway.
 const ALLOWED_MIME_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"];
 
@@ -81,7 +81,7 @@ export async function GET(request: NextRequest) {
 
   // Fallback: Query Cloudinary directly so uploaded images are visible even without DB
   try {
-    const { v2: cloudinary } = await import("cloudinary");
+    const { cloudinary } = configureCloudinary();
     const result = await cloudinary.api.resources({
       type: "upload",
       prefix: "ngo_images",
@@ -191,14 +191,13 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const hasCredentials =
-      Boolean(process.env.CLOUDINARY_URL) ||
-      Boolean(
-        process.env.CLOUDINARY_CLOUD_NAME &&
-        process.env.CLOUDINARY_CLOUD_NAME !== "your_cloud_name" &&
-        process.env.CLOUDINARY_API_KEY &&
-        process.env.CLOUDINARY_API_SECRET
-      );
+    const { cloudName, apiKey, apiSecret } = configureCloudinary();
+    const hasCredentials = Boolean(
+      cloudName &&
+      cloudName !== "your_cloud_name" &&
+      apiKey &&
+      apiSecret
+    );
 
     let uploadResult: {
       secure_url: string;
@@ -223,9 +222,10 @@ export async function POST(request: NextRequest) {
       } catch (cloudErr) {
         console.warn("Cloudinary upload rejected or failed:", cloudErr);
         const message = cloudErr instanceof Error ? cloudErr.message : "";
-        cloudinaryError = /missing permissions/i.test(message)
-          ? "Cloudinary's API key isn't allowed to upload. Give the key upload rights in the Cloudinary console (Settings, API Keys)."
-          : message || "Cloudinary rejected the upload.";
+        cloudinaryError =
+          /missing permissions/i.test(message) || /\b403\b|forbidden/i.test(message)
+            ? "Cloudinary rejected the upload (403 Forbidden). Check that the API key has upload rights and the account credentials are valid (Settings, API Keys)."
+            : message || "Cloudinary rejected the upload.";
       }
     }
 
@@ -235,12 +235,13 @@ export async function POST(request: NextRequest) {
     // images inside the database and tell the admin. scripts/migrate-images-to-cloudinary.ts
     // moves them to Cloudinary once uploads work again.
     if (!uploadResult && !devFallbacksEnabled) {
-      if (buffer.length > DATABASE_FALLBACK_MAX_BYTES) {
+      const dataUri = `data:${file.type};base64,${buffer.toString("base64")}`;
+      if (dataUri.length > DATABASE_FALLBACK_MAX_CHARS) {
         return NextResponse.json({ error: `Image upload failed. ${cloudinaryError}` }, { status: 502 });
       }
       const ext = file.type.split("/")[1] || "jpg";
       uploadResult = {
-        secure_url: `data:${file.type};base64,${buffer.toString("base64")}`,
+        secure_url: dataUri,
         public_id: `data_${Date.now()}`,
         format: ext,
         bytes: file.size,

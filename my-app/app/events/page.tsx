@@ -5,6 +5,7 @@ import { useSearchParams } from "next/navigation";
 import { useSession } from "next-auth/react";
 import toast from "react-hot-toast";
 import Image from "@/app/components/SafeImage";
+import { getEventPhotos } from "@/lib/event-images";
 import {
   Calendar,
   Clock,
@@ -161,8 +162,8 @@ function EventCard({
   const [imageLoaded, setImageLoaded] = useState(false);
   const [imageError, setImageError] = useState(false);
   const dateParts = getMonthAndDay(event.eventDate);
-  const hasImages = event.images && event.images.length > 0 && !imageError;
-  const hasMultipleImages = event.images && event.images.length > 1;
+  const photos = getEventPhotos(event);
+  const hasMultipleImages = photos.length > 1;
   const catConfig = getCategoryConfig(event.eventType);
   const FallbackIcon = catConfig.icon;
 
@@ -181,9 +182,9 @@ function EventCard({
         </div>
 
         {/* Actual image */}
-        {(event.coverImage || (event.images && event.images.length > 0)) && !imageError && (
+        {photos.length > 0 && !imageError && (
           <Image
-            src={event.coverImage || event.images[0]}
+            src={photos[0]}
             alt={event.title}
             fill
             sizes="(max-width: 768px) 100vw, (max-width: 1200px) 50vw, 33vw"
@@ -204,7 +205,7 @@ function EventCard({
         {hasMultipleImages && (
           <span className="absolute bottom-3 right-3 rounded-full bg-black/60 backdrop-blur-md px-2 py-1 text-[10px] font-semibold text-white flex items-center gap-1">
             <Camera className="h-3 w-3" />
-            <span>{event.images.length}</span>
+            <span>{photos.length}</span>
           </span>
         )}
       </div>
@@ -494,20 +495,6 @@ function EventsContent() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const nextImage = () => {
-    if (!extendedEvent || extendedEvent.images.length === 0) return;
-    setActiveImageIndex((prev) =>
-      prev === extendedEvent.images.length - 1 ? 0 : prev + 1
-    );
-  };
-
-  const prevImage = () => {
-    if (!extendedEvent || extendedEvent.images.length === 0) return;
-    setActiveImageIndex((prev) =>
-      prev === 0 ? extendedEvent.images.length - 1 : prev - 1
-    );
-  };
-
   /* ─── Retry handler ─── */
   const handleRetry = () => setReloadKey((k) => k + 1);
 
@@ -726,10 +713,7 @@ function EventsContent() {
           EXTENDED EVENT DETAIL MODAL
           ═══════════════════════════════════════ */}
       {extendedEvent && (() => {
-        const modalImages = [
-          ...(extendedEvent.coverImage ? [extendedEvent.coverImage] : []),
-          ...(extendedEvent.images || [])
-        ];
+        const modalImages = getEventPhotos(extendedEvent);
         
         return (
           <div
